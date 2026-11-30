@@ -3,6 +3,8 @@ using Avalonia.Headless;
 using EliteSIP.App.Tests;
 
 [assembly: AvaloniaTestApplication(typeof(HeadlessSetup))]
+// Do not run another collection while the headless UI dispatcher is being recreated.
+[assembly: Xunit.CollectionBehavior(DisableTestParallelization = true)]
 [assembly: System.Runtime.Versioning.SupportedOSPlatform("linux")]
 
 namespace EliteSIP.App.Tests;
