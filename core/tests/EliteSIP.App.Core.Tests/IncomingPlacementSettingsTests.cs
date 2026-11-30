@@ -24,6 +24,19 @@ public sealed class IncomingPlacementSettingsTests : IDisposable
     }
 
     [Fact]
+    public void СтарыйПрофильНеОтключаетПроверкуИсточника()
+    {
+        File.WriteAllText(FilePath, """
+            {"IncomingCall":{"RejectsSyntheticEvents":false,"RequiresCursorMovement":false}}
+            """);
+        var policy = AppSettings.Load(FilePath).IncomingCall.ToPolicy();
+        Assert.False(policy.RequiresCursorMovement);
+        var guard = new CallGuardSession(policy, TimeSpan.Zero, new Random(1));
+        Assert.Equal(CallGuardRejection.Synthetic,
+            guard.Evaluate(new(guard.Challenge.Answer, GuardInputSource.Synthetic, TimeSpan.Zero)).Rejection);
+    }
+
+    [Fact]
     public void Старый_файл_без_раздела_читается_без_места()
     {
         File.WriteAllText(FilePath, "{}");

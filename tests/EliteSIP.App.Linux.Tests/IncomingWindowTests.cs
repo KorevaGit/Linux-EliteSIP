@@ -24,6 +24,24 @@ public sealed class IncomingWindowTests
     public static TheoryData<int> TargetCounts() => [1, 3];
 
     [AvaloniaFact]
+    public void ОтсутствиеИсточникаВводаВидноДоПервойПопытки()
+    {
+        IncomingCallWindow? window = null;
+        using var opened = Avalonia.Controls.Window.WindowOpenedEvent.AddClassHandler<IncomingCallWindow>((card, _) => window = card);
+        using var presenter = new IncomingCallPresenter(_ => { }, () => null);
+        var subject = IncomingCallSubject.Classify("702", "Test", false, "701", false);
+        bool answered = false;
+        presenter.Show(subject, new CallGuardPolicy { RequiresCursorMovement = false }, () => answered = true, () => { });
+        var model = Assert.IsType<IncomingCallViewModel>(window?.DataContext);
+        Assert.Equal(CallGuardRejection.TrackingUnavailable.OperatorMessage(), model.Caption);
+        model.AttemptCommand.Execute(model.Answer);
+        Assert.False(answered);
+        Assert.True(presenter.IsVisible);
+        Assert.Equal(1, presenter.LastReport!.Rejections[CallGuardRejection.TrackingUnavailable]);
+        Assert.False(presenter.LastReport.LooksAutomated);
+    }
+
+    [AvaloniaFact]
     public void Incoming_call_dismisses_update_offer_with_hidden_panel()
     {
         var panel = new Window();
@@ -172,33 +190,33 @@ public sealed class IncomingWindowTests
 
     [AvaloniaFact]
     public void Слежения_нет_значит_признаков_нет()
-        => Assert.False(IncomingCallPresenter.Classify(watching: false, press: null, 0, 0).IsSynthetic);
+        => Assert.Equal(GuardInputSource.Unavailable, IncomingCallPresenter.Classify(watching: false, press: null, 0, 0).Source);
 
     [AvaloniaFact]
     public void Живая_мышь_и_живой_путь_не_синтетика()
     {
-        var (synthetic, text) = IncomingCallPresenter.Classify(true, Press(8, "Telink Wireless Receiver Mouse", xtest: false), 0, 69);
+        var (source, text) = IncomingCallPresenter.Classify(true, Press(8, "Telink Wireless Receiver Mouse", xtest: false), 0, 69);
 
-        Assert.False(synthetic);
+        Assert.Equal(GuardInputSource.Mouse, source);
         Assert.Contains("Telink", text, StringComparison.Ordinal);
     }
 
     [AvaloniaFact]
     public void Нажатие_от_XTest_синтетика()
-        => Assert.True(IncomingCallPresenter.Classify(true, Press(4, "Virtual core XTEST pointer", xtest: true), 0, 30).IsSynthetic);
+        => Assert.Equal(GuardInputSource.Synthetic, IncomingCallPresenter.Classify(true, Press(4, "Virtual core XTEST pointer", xtest: true), 0, 30).Source);
 
     /// <summary>Рука живая, а курсор у окна вёл скрипт — это видно только на Linux.</summary>
     [AvaloniaFact]
     public void Путь_через_XTest_синтетика_даже_при_живом_нажатии()
-        => Assert.True(IncomingCallPresenter.Classify(true, Press(8, "Telink Wireless Receiver Mouse", xtest: false), 5, 40).IsSynthetic);
+        => Assert.Equal(GuardInputSource.Synthetic, IncomingCallPresenter.Classify(true, Press(8, "Telink Wireless Receiver Mouse", xtest: false), 5, 40).Source);
 
     /// <summary>Кнопку нажали без мыши: действием AT-SPI или событием XSendEvent.</summary>
     [AvaloniaFact]
     public void Нет_нажатия_мышью_синтетика()
     {
-        var (synthetic, text) = IncomingCallPresenter.Classify(true, press: null, 0, 0);
+        var (source, text) = IncomingCallPresenter.Classify(true, press: null, 0, 0);
 
-        Assert.True(synthetic);
+        Assert.Equal(GuardInputSource.Synthetic, source);
         Assert.Contains("AT-SPI", text, StringComparison.Ordinal);
     }
 
@@ -236,7 +254,7 @@ public sealed class IncomingWindowTests
     }
 
     private static PointerPress Press(int id, string device, bool xtest)
-        => new(id, device, xtest, System.Diagnostics.Stopwatch.GetTimestamp());
+        => new(id, device, xtest);
 
     private static IncomingCallWindow Window(int targets)
     {

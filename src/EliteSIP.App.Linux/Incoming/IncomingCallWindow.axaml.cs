@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using EliteSIP.CallGuard;
+using EliteSIP.Platform.Linux;
 
 namespace EliteSIP.App.Incoming;
 
@@ -54,6 +55,8 @@ public partial class IncomingCallWindow : Window
     private readonly DispatcherTimer _copiedNotice;
 
     private PixelPoint _moveStart;
+
+    internal (char Target, MouseGesture Gesture)? ReleasingTarget { get; set; }
 
     public IncomingCallWindow()
     {

@@ -1,5 +1,8 @@
+using Avalonia;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
+using Avalonia.Input;
+using EliteSIP.Platform.Linux;
 
 namespace EliteSIP.App.Incoming;
 
@@ -25,6 +28,44 @@ namespace EliteSIP.App.Incoming;
 /// </remarks>
 public sealed class GuardedButton : Button
 {
+    private (IPointer Pointer, MouseEdge Edge)? _down;
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        _down = e.Pointer.Type == PointerType.Mouse && e.GetCurrentPoint(this).Properties.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed
+            ? (e.Pointer, Edge(e)) : null;
+        base.OnPointerPressed(e);
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        _down = null;
+        base.OnPointerCaptureLost(e);
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        var down = _down;
+        _down = null;
+        if (down is not { } held || held.Pointer != e.Pointer || e.InitialPressMouseButton != MouseButton.Left
+            || CommandParameter is not string { Length: 1 } digit || TopLevel.GetTopLevel(this) is not IncomingCallWindow window)
+        {
+            base.OnPointerReleased(e);
+            return;
+        }
+
+        // Button executes its command synchronously inside the release handler.
+        window.ReleasingTarget = (digit[0], new MouseGesture(held.Edge, (uint)e.Timestamp));
+        try { base.OnPointerReleased(e); }
+        finally { window.ReleasingTarget = null; }
+    }
+
+    private MouseEdge Edge(PointerEventArgs e)
+    {
+        var pixel = this.PointToScreen(e.GetPosition(this));
+        return new MouseEdge((uint)e.Timestamp, pixel.X, pixel.Y);
+    }
+
     protected override Type StyleKeyOverride => typeof(Button);
 
     protected override AutomationPeer OnCreateAutomationPeer() => new NoneAutomationPeer(this);

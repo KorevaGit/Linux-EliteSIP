@@ -26,10 +26,8 @@ namespace EliteSIP.App.Incoming;
 /// у нажатия, и у пути курсора (<see cref="PointerWatch"/>). Попытка
 /// помечается синтетической, если хоть одно из трёх: нажатие пришло от XTest;
 /// рядом с окном курсор вёл XTest; нажатия мышью по окну не было вовсе —
-/// кнопку нажали действием AT-SPI или <c>XSendEvent</c>. Отклонять ли такую
-/// попытку, решает политика (<c>RejectsSyntheticEvents</c>, по умолчанию
-/// нет — по той же причине, что на Windows: x11vnc и средства доступности
-/// шлют ввод тем же XTest), но в отчёт она попадает всегда.
+/// кнопку нажали без подтверждённого события мыши. При включённой защите
+/// такие попытки отклоняются.
 /// </para>
 /// </remarks>
 public sealed class IncomingCallPresenter : IIncomingCallView, IDisposable
@@ -41,12 +39,6 @@ public sealed class IncomingCallPresenter : IIncomingCallView, IDisposable
     /// путь по рамке значит требовать движений уже над самой кнопкой.
     /// </remarks>
     private const double NearWindowMargin = 80;
-
-    /// <summary>
-    /// Насколько старое нажатие по окну ещё считается нажатием этой попытки.
-    /// Щелчок срабатывает на отпускании, а кнопку держат до секунды.
-    /// </summary>
-    private static readonly TimeSpan PressAge = TimeSpan.FromSeconds(3);
 
     /// <summary>Как часто забирать путь курсора у слежения.</summary>
     private static readonly TimeSpan PathPoll = TimeSpan.FromMilliseconds(30);
@@ -60,6 +52,7 @@ public sealed class IncomingCallPresenter : IIncomingCallView, IDisposable
     private CallGuardSession? _session;
     private IncomingCallPlacement? _placement;
     private PointerWatch? _pointer;
+    private bool _trackingReady;
     private Stopwatch? _clock;
     private Action? _onAnswer;
     private Action? _onDecline;
@@ -220,6 +213,12 @@ public sealed class IncomingCallPresenter : IIncomingCallView, IDisposable
         _requested = window.Position;
 
         var xid = window.Xid;
+        _trackingReady = _pointer is { KnowsXTest: true } && _pointer.WatchWindow(xid);
+        if (policy.IsEnabled && !_trackingReady)
+        {
+            _model.Refusal = CallGuardRejection.TrackingUnavailable.OperatorMessage();
+            _log("защита приёма: источник ввода проверить нельзя, ручной ответ заблокирован");
+        }
         IncomingWindowHints.BeforeShow(xid);
 
         window.Opened += OnOpened;
@@ -241,7 +240,6 @@ public sealed class IncomingCallPresenter : IIncomingCallView, IDisposable
             throw;
         }
 
-        _pointer?.WatchWindow(xid);
         _pathTimer.Start();
 
         if (_panel() is { } panel)
@@ -371,7 +369,7 @@ public sealed class IncomingCallPresenter : IIncomingCallView, IDisposable
     /// </remarks>
     private void Attempt(char target)
     {
-        if (_session is not CallGuardSession session || _clock is not Stopwatch clock)
+        if (_model?.IsWithdrawn is not false || _session is not CallGuardSession session || _clock is not Stopwatch clock)
         {
             return;
         }
@@ -380,10 +378,15 @@ public sealed class IncomingCallPresenter : IIncomingCallView, IDisposable
         // попытки: путь до последней точки и нажатие, которое её начало.
         _pointer?.Sync();
         TakePath();
-        var press = _pointer?.TakePress(PressAge);
-        var origin = Classify(_pointer is not null, press, _xtestMotions, _nearMotions);
+        var gesture = _window?.ReleasingTarget;
+        var press = _pointer?.TakePress(gesture is { } g && g.Target == target ? g.Gesture : null);
+        var watching = _trackingReady && _pointer is { } pointer
+            && (press is not { } p || pointer.KnowsSource(p.SourceId));
+        var origin = Classify(watching, press, _xtestMotions, _nearMotions);
+        _xtestMotions = 0;
+        _nearMotions = 0;
 
-        var attempt = new CallGuardAttempt(target, origin.IsSynthetic, clock.Elapsed);
+        var attempt = new CallGuardAttempt(target, origin.Source, clock.Elapsed);
         var verdict = session.Evaluate(attempt);
         LastReport = session.Report;
 
@@ -413,26 +416,23 @@ public sealed class IncomingCallPresenter : IIncomingCallView, IDisposable
     /// <param name="xtestMotions">Сколько шагов пути рядом с окном вёл XTest.</param>
     /// <param name="nearMotions">Сколько всего шагов пути было рядом с окном.</param>
     // не переводится: журнал.
-    internal static (bool IsSynthetic, string Text) Classify(
+    internal static (GuardInputSource Source, string Text) Classify(
         bool watching, PointerPress? press, int xtestMotions, int nearMotions)
     {
         if (!watching)
         {
-            // Слежения нет — признаков нет. Считать такую попытку
-            // синтетической значило бы отказывать честному оператору за сбой
-            // нашей же стороны; в журнале при показе это уже сказано.
-            return (false, "источник нажатия неизвестен (слежения нет)");
+            return (GuardInputSource.Unavailable, "источник нажатия не проверен");
         }
 
         var path = $"путь XTest {xtestMotions} из {nearMotions}";
 
         if (press is not { } found)
         {
-            return (true, $"нажатия мышью по окну не было (AT-SPI или XSendEvent), {path}");
+            return (GuardInputSource.Synthetic, $"нажатия мышью по окну не было (AT-SPI или XSendEvent), {path}");
         }
 
         var source = $"нажатие от «{found.Device}» (id {found.SourceId}{(found.FromXTest ? ", XTest" : string.Empty)})";
-        return (found.FromXTest || xtestMotions > 0, $"{source}, {path}");
+        return (found.FromXTest || xtestMotions > 0 ? GuardInputSource.Synthetic : GuardInputSource.Mouse, $"{source}, {path}");
     }
 
     private void Decline()

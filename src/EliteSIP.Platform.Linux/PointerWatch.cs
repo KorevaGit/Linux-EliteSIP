@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using EliteSIP.Platform.Linux.Native;
 
@@ -14,8 +13,36 @@ internal readonly record struct PointerMotion(int X, int Y, bool FromXTest);
 /// <param name="Device">Его имя — для журнала.</param>
 /// <param name="FromXTest">Пришло от «Virtual core XTEST pointer»: <c>xdotool</c>,
 /// <c>XTestFakeButtonEvent</c>, большинство автокликеров и x11vnc.</param>
-/// <param name="At">Когда разобрано, по <see cref="Stopwatch.GetTimestamp"/>.</param>
-internal readonly record struct PointerPress(int SourceId, string Device, bool FromXTest, long At);
+internal readonly record struct PointerPress(int SourceId, string Device, bool FromXTest);
+
+internal readonly record struct MouseEdge(uint Time, int X, int Y);
+internal readonly record struct MouseGesture(MouseEdge Down, uint ReleasedAt);
+
+internal sealed class WindowClickEvidence
+{
+    private (MouseEdge Edge, PointerPress Source)? _down;
+    private (MouseGesture Gesture, PointerPress Source)? _click;
+
+    internal void Down(MouseEdge edge, PointerPress source)
+    {
+        _click = null;
+        _down = (edge, source);
+    }
+
+    internal void Up(uint time, int sourceId)
+    {
+        _click = _down is { } down && down.Source.SourceId == sourceId
+            ? (new MouseGesture(down.Edge, time), down.Source) : null;
+        _down = null;
+    }
+
+    internal PointerPress? Take(MouseGesture? expected)
+    {
+        var click = _click;
+        _click = null;
+        return click is { } found && found.Gesture == expected ? found.Source : null;
+    }
+}
 
 /// <summary>
 /// Слежение за мышью на время одного входящего вызова — Linux-половина
@@ -64,7 +91,7 @@ internal sealed unsafe class PointerWatch : IDisposable
     private readonly Thread _thread;
     private volatile bool _stopping;
     private nuint _window;
-    private PointerPress? _press;
+    private readonly WindowClickEvidence _click = new();
     private bool _closed;
 
     private PointerWatch(nint display, int opcode, Dictionary<int, string> names)
@@ -78,12 +105,13 @@ internal sealed unsafe class PointerWatch : IDisposable
     }
 
     /// <summary>Устройства XTest нашлись — без них признак синтетики слеп.</summary>
-    internal bool KnowsXTest => _xtest.Count > 0;
+    internal bool KnowsXTest => _xtest.Any(id => _names[id].Contains("pointer", StringComparison.OrdinalIgnoreCase));
+
+    internal bool KnowsSource(int id) => _names.ContainsKey(id);
 
     /// <summary>
-    /// Встаёт на корневом окне. <see langword="null"/> и причина — если X-сервера
-    /// или XInput 2.2 нет: защита тогда держится на одной случайной позиции, и
-    /// знать об этом должен журнал, а не догадка.
+    /// Встаёт на корневом окне. Если слежение недоступно, возвращает
+    /// <see langword="null"/> и причину для журнала.
     /// </summary>
     internal static PointerWatch? Start(out string? failure)
     {
@@ -104,7 +132,7 @@ internal sealed unsafe class PointerWatch : IDisposable
         }
 
         int major = 2, minor = 2;
-        if (XInput.XIQueryVersion(display, &major, &minor) != 0)
+        if (XInput.XIQueryVersion(display, &major, &minor) != 0 || major < 2 || (major == 2 && minor < 2))
         {
             _ = X11.XCloseDisplay(display);
             failure = $"XInput {major}.{minor}, нужен 2.2";
@@ -118,10 +146,17 @@ internal sealed unsafe class PointerWatch : IDisposable
         Span<byte> mask = stackalloc byte[4];
         mask.Clear();
         XInput.Set(mask, XInput.RawMotion);
+        // Avalonia grabs the pointer on press. XI2.2 raw release still reaches the root.
+        XInput.Set(mask, XInput.RawButtonRelease);
         fixed (byte* bits = mask)
         {
             var selection = new XInput.XIEventMask { DeviceId = XInput.AllMasterDevices, MaskLen = 4, Mask = bits };
-            _ = XInput.XISelectEvents(display, watch._root, &selection, 1);
+            if (XInput.XISelectEvents(display, watch._root, &selection, 1) != 0)
+            {
+                _ = X11.XCloseDisplay(display);
+                failure = "не удалось подписаться на движения мыши";
+                return null;
+            }
         }
 
         _ = X11.XFlush(display);
@@ -139,13 +174,13 @@ internal sealed unsafe class PointerWatch : IDisposable
     }
 
     /// <summary>Слушать нажатия на окне входящего (XID) — с настоящим источником.</summary>
-    internal void WatchWindow(nuint window)
+    internal bool WatchWindow(nuint window)
     {
         lock (_gate)
         {
             if (_closed || window == 0)
             {
-                return;
+                return false;
             }
 
             _window = window;
@@ -155,10 +190,14 @@ internal sealed unsafe class PointerWatch : IDisposable
             fixed (byte* bits = mask)
             {
                 var selection = new XInput.XIEventMask { DeviceId = XInput.AllMasterDevices, MaskLen = 4, Mask = bits };
-                _ = XInput.XISelectEvents(_display, window, &selection, 1);
+                if (XInput.XISelectEvents(_display, window, &selection, 1) != 0)
+                {
+                    return false;
+                }
             }
 
             _ = X11.XFlush(_display);
+            return true;
         }
     }
 
@@ -197,21 +236,18 @@ internal sealed unsafe class PointerWatch : IDisposable
     }
 
     /// <summary>
-    /// Последнее нажатие по окну, не старше <paramref name="maximumAge"/>, —
-    /// и забыть его.
+    /// Источник пары событий X11 именно этого щелчка кнопки ответа.
     /// </summary>
     ///
     /// <remarks>
     /// Забывается, чтобы одно настоящее нажатие не засчиталось второй
     /// попытке, пришедшей без мыши (AT-SPI, клавиатура).
     /// </remarks>
-    internal PointerPress? TakePress(TimeSpan maximumAge)
+    internal PointerPress? TakePress(MouseGesture? expected)
     {
         lock (_gate)
         {
-            var press = _press;
-            _press = null;
-            return press is { } found && Stopwatch.GetElapsedTime(found.At) <= maximumAge ? found : null;
+            return _click.Take(expected);
         }
     }
 
@@ -347,15 +383,20 @@ internal sealed unsafe class PointerWatch : IDisposable
 
                         break;
 
+                    case XInput.RawButtonRelease:
+                        var release = (XInput.XIRawEventHead*)cookie->Data;
+                        if (release->Detail == 1)
+                        {
+                            _click.Up((uint)release->Time, release->SourceId);
+                        }
+                        break;
+
                     case XInput.ButtonPress:
                         var device = (XInput.XIDeviceEventHead*)cookie->Data;
                         if (device->Detail == 1 && device->Event == _window)
                         {
-                            _press = new PointerPress(
-                                device->SourceId,
-                                DeviceName(device->SourceId),
-                                _xtest.Contains(device->SourceId),
-                                Stopwatch.GetTimestamp());
+                            var edge = new MouseEdge((uint)device->Time, (int)Math.Round(device->RootX), (int)Math.Round(device->RootY));
+                            _click.Down(edge, new PointerPress(device->SourceId, DeviceName(device->SourceId), _xtest.Contains(device->SourceId)));
                         }
 
                         break;

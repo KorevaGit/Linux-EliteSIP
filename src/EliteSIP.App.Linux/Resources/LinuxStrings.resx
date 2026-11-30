@@ -23,7 +23,7 @@
     <value>“System” follows the session: Russian when the session language is Russian, English in all other cases.</value>
   </data>
   <data name="AdminGuardSyntheticNote" xml:space="preserve">
-    <value>The X server marks clicks made by software through XTest with its own device, and only an input driver can forge that mark. By default it is still only written to the report.</value>
+    <value>When protection is on, detected software clicks are blocked. This includes remote control through XTest.</value>
   </data>
   <data name="PanelWaylandNotice" xml:space="preserve">
     <value>Wayland session is not supported: answer protection is weaker. Sign in to an X11 session</value>

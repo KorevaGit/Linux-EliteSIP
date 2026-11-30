@@ -182,7 +182,7 @@ internal sealed class MachineRecovery : IDisposable
                 tunesLivenessByHand = guard.TunesLivenessByHand,
                 requiredCursorTravel = guard.RequiredCursorTravel,
                 requiredCursorSamples = guard.RequiredCursorSamples,
-                rejectsSyntheticEvents = guard.RejectsSyntheticEvents,
+                rejectsSyntheticEvents = guard.IsEnabled,
             },
             conference = new { featureCode = settings.Pbx.ConferenceFeatureCode, roomExtension = "8000" },
             siteAddresses = new { office = settings.Pbx.OfficeAddress, remote = settings.Pbx.RemoteAddress },

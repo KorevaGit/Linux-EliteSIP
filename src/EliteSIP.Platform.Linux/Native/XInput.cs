@@ -14,6 +14,7 @@ internal static unsafe partial class XInput
     private const string Xss = "libXss.so.1";
 
     internal const int ButtonPress = 4;
+    internal const int RawButtonRelease = 16;
     internal const int RawButtonPress = 15;
     internal const int RawMotion = 17;
     internal const int AllDevices = 0;

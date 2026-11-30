@@ -48,6 +48,7 @@
                    VerticalAlignment="Center"
                    FontSize="14"
                    Text="{Binding Caption}"
+                   TextWrapping="Wrap"
                    Classes="caption"
                    Classes.refused="{Binding IsRefused}" />
         <theme:Icon DockPanel.Dock="Right"
