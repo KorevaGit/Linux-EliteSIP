@@ -24,7 +24,7 @@
                 </MultiBinding>
               </RadioButton.IsChecked>
               <StackPanel Orientation="Horizontal">
-                <history:OutcomeBadge Classes.incoming="{Binding IsIncoming}" Classes.missed="{Binding Filter, Converter={x:Static theme:Converters.Equal}, ConverterParameter=Missed}" Classes.all="{Binding Filter, Converter={x:Static theme:Converters.Equal}, ConverterParameter=All}" Size="16" VerticalAlignment="Center" IsIncoming="{Binding IsIncoming}" IsCompleted="{Binding IsCompleted}" Outcome="{Binding Outcome}"/>
+                <history:OutcomeBadge Classes.incoming="{Binding IsIncoming}" Classes.missed="{Binding Filter, Converter={x:Static theme:Converters.Equal}, ConverterParameter=Missed}" Classes.spam="{Binding Filter, Converter={x:Static theme:Converters.Equal}, ConverterParameter=Spam}" Classes.all="{Binding Filter, Converter={x:Static theme:Converters.Equal}, ConverterParameter=All}" Size="16" VerticalAlignment="Center" IsIncoming="{Binding IsIncoming}" IsCompleted="{Binding IsCompleted}" Outcome="{Binding Outcome}"/>
                 <TextBlock Text="{Binding Title}" Margin="4,0,0,0" VerticalAlignment="Center"/>
               </StackPanel>
             </RadioButton>
@@ -116,7 +116,7 @@
                             <ColumnDefinition Width="112"/>
                           </Grid.ColumnDefinitions>
 
-                          <history:OutcomeBadge Classes.incoming="{Binding Converter={x:Static history:HistoryConverters.IsIncoming}}" Classes.missed="{Binding IsMissed}" Grid.Column="0" Size="40" VerticalAlignment="Center" Outcome="{Binding Outcome}" IsCompleted="{Binding IsAnswered}" IsIncoming="{Binding Converter={x:Static history:HistoryConverters.IsIncoming}}"/>
+                          <history:OutcomeBadge Classes.incoming="{Binding Converter={x:Static history:HistoryConverters.IsIncoming}}" Classes.missed="{Binding IsMissed}" Classes.spam="{Binding Converter={x:Static history:HistoryConverters.IsSpam}}" Grid.Column="0" Size="40" VerticalAlignment="Center" Outcome="{Binding Outcome}" IsCompleted="{Binding IsAnswered}" IsIncoming="{Binding Converter={x:Static history:HistoryConverters.IsIncoming}}"/>
 
                           <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center">
                             <TextBlock FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
@@ -142,7 +142,7 @@
                             <TextBlock Text="{Binding StartedAt, Converter={x:Static history:HistoryConverters.CallTime}}" FontSize="18" FontWeight="SemiBold" TextAlignment="Center"/>
                             <TextBlock Text="{Binding StartedAt, Converter={x:Static history:HistoryConverters.CallDate}}" Margin="0,4,0,0" FontSize="14" TextAlignment="Center"/>
                           </StackPanel>
-                          <TextBlock Grid.Column="3" Text="{Binding Converter={x:Static history:HistoryConverters.OutcomeText}}" VerticalAlignment="Center" TextAlignment="Right" Classes="outcome" Classes.missed="{Binding IsMissed}" Classes.answered="{Binding IsAnswered}"/>
+                          <TextBlock Grid.Column="3" Text="{Binding Converter={x:Static history:HistoryConverters.OutcomeText}}" VerticalAlignment="Center" TextAlignment="Right" Classes="outcome" Classes.missed="{Binding IsMissed}" Classes.spam="{Binding Converter={x:Static history:HistoryConverters.IsSpam}}" Classes.answered="{Binding IsAnswered}"/>
                         </Grid></Border>
             </DataTemplate>
           </ListBox.DataTemplates>
@@ -168,6 +168,7 @@
     <Style Selector="history|OutcomeBadge"><Setter Property="Foreground" Value="{DynamicResource HistoryOutgoingBrush}"/></Style>
     <Style Selector="history|OutcomeBadge.incoming"><Setter Property="Foreground" Value="{DynamicResource OutcomeAnsweredBrush}"/></Style>
     <Style Selector="history|OutcomeBadge.missed"><Setter Property="Foreground" Value="{DynamicResource HistoryMissedBrush}"/></Style>
+    <Style Selector="history|OutcomeBadge.spam"><Setter Property="Foreground" Value="{DynamicResource HistoryMissedBrush}"/></Style>
     <Style Selector="TextBlock.outcome"><Setter Property="FontSize" Value="14"/></Style>
     <Style Selector="TextBlock.outcome.answered"><Setter Property="FontSize" Value="18"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
     <Style Selector="Button.history-toolbar.bold">
@@ -183,6 +184,9 @@
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
     </Style>
     <Style Selector="TextBlock.outcome.missed">
+      <Setter Property="Foreground" Value="{DynamicResource HistoryMissedBrush}"/>
+    </Style>
+    <Style Selector="TextBlock.outcome.spam">
       <Setter Property="Foreground" Value="{DynamicResource HistoryMissedBrush}"/>
     </Style>
   </Window.Styles>

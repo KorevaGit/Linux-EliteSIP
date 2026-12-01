@@ -19,7 +19,8 @@ public interface IIncomingCallView
         Incoming.IncomingCallSubject subject,
         CallGuard.CallGuardPolicy policy,
         Action onAnswer,
-        Action onDecline);
+        Action onDecline,
+        bool silent = false);
 
     public void ShowWithdrawn();
     public void DismissNotice();

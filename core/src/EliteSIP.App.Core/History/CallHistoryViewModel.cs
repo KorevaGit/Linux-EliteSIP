@@ -100,6 +100,7 @@ public sealed class CallHistoryViewModel : Observable
             new(HistoryFilter.Incoming, HistoryFilter.Incoming.Title(), true, true, CallOutcome.Completed),
             new(HistoryFilter.Outgoing, HistoryFilter.Outgoing.Title(), false, true, CallOutcome.Completed),
             new(HistoryFilter.Missed, HistoryFilter.Missed.Title(), true, false, CallOutcome.Missed),
+            new(HistoryFilter.Spam, HistoryFilter.Spam.Title(), true, false, CallOutcome.Filtered),
         ];
 
         Reload();

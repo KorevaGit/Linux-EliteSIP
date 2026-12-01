@@ -60,6 +60,12 @@ public enum CallOutcome
     Failed = 7,
 
     Withdrawn = 8,
+
+    /// <summary>
+    /// Отсечён фильтром входящих: менеджер его не видел. В истории такие
+    /// вызовы собраны в стопку по номеру за день, а не строкой каждый.
+    /// </summary>
+    Filtered = 9,
 }
 
 /// <summary>Словарь исходов: слово для строки и перевод кода ответа SIP.</summary>
@@ -78,6 +84,7 @@ public static class CallOutcomes
         CallOutcome.NoAnswer => Resources.PackageStrings.Get("OutcomeNoAnswer"),
         CallOutcome.UnknownNumber => Resources.PackageStrings.Get("OutcomeUnknownNumber"),
         CallOutcome.Declined => Resources.PackageStrings.Get("OutcomeDeclined"),
+        CallOutcome.Filtered => Resources.PackageStrings.Get("OutcomeFiltered"),
         _ => Resources.PackageStrings.Get("OutcomeFailed"),
     };
 
@@ -228,7 +235,7 @@ public sealed record CallRecord
     /// Исходящий без ответа пропущенным не считается: его никто не пропускал,
     /// там просто не взяли трубку, и в фильтре «пропущенные» ему делать нечего.
     /// </summary>
-    public bool IsMissed => Direction == CallDirection.Incoming && AnsweredAt is null;
+    public bool IsMissed => Direction == CallDirection.Incoming && AnsweredAt is null && OutcomeCode is not CallOutcome.Filtered;
 
     /// <summary>
     /// Длительность разговора — от ответа до конца, а не от начала.
@@ -260,6 +267,12 @@ public sealed record CallRecord
             if (IsAnswered)
             {
                 return CallOutcome.Completed;
+            }
+
+            // Отсечённый фильтром — не пропущенный: менеджер его не видел.
+            if (OutcomeCode is CallOutcome.Filtered)
+            {
+                return CallOutcome.Filtered;
             }
 
             if (Direction == CallDirection.Incoming)

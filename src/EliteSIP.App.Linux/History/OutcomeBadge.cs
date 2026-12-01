@@ -37,6 +37,9 @@ public sealed class OutcomeBadge : Control
     private static readonly Geometry Incoming = Geometry.Parse("M 13.5,6.5 L 6.5,13.5 M 11,13.5 H 6.5 V 9");
     private static readonly Geometry Outgoing = Geometry.Parse("M 6.5,13.5 L 13.5,6.5 M 9,6.5 H 13.5 V 11");
 
+    /// <summary>Спам: крестик в кольце вместо стрелки.</summary>
+    private static readonly Geometry Cross = Geometry.Parse("M 7,7 L 13,13 M 13,7 L 7,13");
+
     static OutcomeBadge()
     {
         AffectsRender<OutcomeBadge>(IsIncomingProperty, IsCompletedProperty, OutcomeProperty, ForegroundProperty);
@@ -88,8 +91,8 @@ public sealed class OutcomeBadge : Control
         var scale = Size / 20;
         using var placed = context.PushTransform(Matrix.CreateScale(scale, scale));
 
-        var arrow = IsIncoming ? Incoming : Outgoing;
-        if (IsCompleted)
+        var arrow = Outcome is CallOutcome.Filtered ? Cross : IsIncoming ? Incoming : Outgoing;
+        if (IsCompleted && Outcome is not CallOutcome.Filtered)
         {
             context.DrawEllipse(color, null, new Point(10, 10), 10, 10);
             context.DrawGeometry(null, Pen(CompletedArrowBrush), arrow);
@@ -105,7 +108,7 @@ public sealed class OutcomeBadge : Control
 
     private string ColorKey() => Outcome switch
     {
-        CallOutcome.Withdrawn => "OutcomeMissedBrush",
+        CallOutcome.Withdrawn or CallOutcome.Filtered => "OutcomeMissedBrush",
         CallOutcome.Missed => "OutcomeMissedBrush",
         CallOutcome.Busy or CallOutcome.NoAnswer or CallOutcome.UnknownNumber
             or CallOutcome.Declined or CallOutcome.Failed => "OutcomeUnreachableBrush",

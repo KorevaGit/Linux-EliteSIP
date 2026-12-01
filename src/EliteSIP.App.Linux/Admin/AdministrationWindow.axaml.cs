@@ -142,6 +142,20 @@ public partial class AdministrationWindow : Window
         }
     }
 
+    private void OnFilterAddClick(object? sender, RoutedEventArgs e) => Model?.AddFilterRule();
+
+    private void OnFilterBaseClick(object? sender, RoutedEventArgs e) => Model?.AddBaseFilter();
+
+    private void OnTransferAddClick(object? sender, RoutedEventArgs e) => Model?.AddTransferRule();
+
+    private void OnRuleRemoveClick(object? sender, RoutedEventArgs e)
+    {
+        if (Of<CallRuleSetting>(sender) is { } rule)
+        {
+            Model?.RemoveRule(rule);
+        }
+    }
+
     private void OnKnockAddClick(object? sender, RoutedEventArgs e) => Model?.AddKnockStep();
 
     private void OnKnockRemoveClick(object? sender, RoutedEventArgs e)

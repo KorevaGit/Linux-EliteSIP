@@ -664,10 +664,40 @@ public sealed class CallHistoryStoreTests : IDisposable
         Assert.Equal(CallOutcome.NoAnswer, stored["602"]);
     }
 
+    /// <summary>
+    /// На Linux код 8 уже занят снятой раздачей (перенос macOS 1.0.6), поэтому
+    /// спам — 9. Совпади коды, как у Windows, снятые раздачи рабочих машин
+    /// ушли бы из «Пропущенных» во вкладку «Спам».
+    /// </summary>
+    [Fact]
+    public void Снятая_раздача_не_становится_спамом_а_спам_живёт_только_в_своей_вкладке()
+    {
+        Assert.Equal(8, (int)CallOutcome.Withdrawn);
+        Assert.Equal(9, (int)CallOutcome.Filtered);
+
+        using var store = new CallHistoryStore(MakeSettings());
+        CallRecord withdrawn = Record(CallDirection.Incoming, "702", wasDistribution: true);
+        store.Begin(withdrawn);
+        store.Finish(withdrawn.Id, "отменён вызывающим", CallOutcome.Withdrawn);
+        CallRecord spam = Record(CallDirection.Incoming, "4996719746");
+        store.Begin(spam);
+        store.Finish(spam.Id, "отфильтрован: не показан", CallOutcome.Filtered);
+        store.Flush();
+
+        Assert.Equal(["702"], store.Records(Scope, HistoryFilter.All).Select(record => record.Number));
+        Assert.Equal(["702"], store.Records(Scope, HistoryFilter.Missed).Select(record => record.Number));
+        var filtered = Assert.Single(store.Records(Scope, HistoryFilter.Spam));
+        Assert.Equal("4996719746", filtered.Number);
+        Assert.Equal(CallOutcome.Filtered, filtered.Outcome);
+        Assert.False(filtered.IsMissed);
+    }
+
     [Fact]
     public void Все_семь_подписей_исхода_различны_а_у_состоявшегося_подписи_нет()
     {
+        // Отфильтрованный строкой не показывается — он ложится в стопку дня.
         List<string> titles = Enum.GetValues<CallOutcome>()
+            .Where(outcome => outcome is not CallOutcome.Filtered)
             .Select(outcome => outcome.Title())
             .OfType<string>()
             .ToList();
@@ -675,6 +705,7 @@ public sealed class CallHistoryStoreTests : IDisposable
         Assert.Null(CallOutcome.Completed.Title());
         Assert.Equal(7, titles.Count);
         Assert.Equal(7, titles.Distinct(StringComparer.Ordinal).Count());
+        Assert.DoesNotContain(CallOutcome.Filtered.Title(), titles);
     }
 
     [Fact]

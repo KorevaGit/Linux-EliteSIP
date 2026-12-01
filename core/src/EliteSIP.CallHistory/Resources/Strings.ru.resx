@@ -80,4 +80,6 @@
     <value>неизвестный номер</value>
   </data>
   <data name="OutcomeWithdrawn" xml:space="preserve"><value>Отменён или принят другим менеджером</value></data>
+  <data name="OutcomeFiltered" xml:space="preserve"><value>Спам</value></data>
+  <data name="FilterSpam" xml:space="preserve"><value>Спам</value></data>
 </root>

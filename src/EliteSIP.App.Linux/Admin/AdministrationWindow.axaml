@@ -277,6 +277,8 @@
                 <RadioButton Classes="segment" GroupName="IncomingPage" Content="{res:Loc AdminQueuesTitle}" IsChecked="{Binding IncomingPage, Converter={x:Static theme:Converters.EnumToBool}, ConverterParameter=Queues}"/>
                 <RadioButton Classes="segment" GroupName="IncomingPage" Content="{res:Loc AdminReceive}" IsChecked="{Binding IncomingPage, Converter={x:Static theme:Converters.EnumToBool}, ConverterParameter=Answer}"/>
                 <RadioButton Classes="segment" GroupName="IncomingPage" Content="{res:Loc AdminGuardTitle}" IsChecked="{Binding IncomingPage, Converter={x:Static theme:Converters.EnumToBool}, ConverterParameter=Guard}"/>
+                <RadioButton Classes="segment" GroupName="IncomingPage" Content="{res:Loc AdminFilterTitle}" IsChecked="{Binding IncomingPage, Converter={x:Static theme:Converters.EnumToBool}, ConverterParameter=Filter}"/>
+                <RadioButton Classes="segment" GroupName="IncomingPage" Content="{res:Loc AdminTransferTitle}" IsChecked="{Binding IncomingPage, Converter={x:Static theme:Converters.EnumToBool}, ConverterParameter=Transfer}"/>
               </StackPanel>
             </Border>
             <StackPanel IsVisible="{Binding ShowsQueues}">
@@ -342,6 +344,86 @@
                   </StackPanel>
                 </CheckBox>
                 <TextBlock Text="{Binding MobilePreview}" Margin="25,4,0,6" FontSize="15" FontWeight="SemiBold"/>
+              </theme:SettingsSection>
+            </StackPanel>
+            <StackPanel IsVisible="{Binding ShowsIncomingFilter}">
+              <theme:SettingsSection Header="{res:Loc AdminFilterTitle}" Tag="settings.shield-check">
+                <CheckBox Classes="switch" IsChecked="{Binding FilterEnabled}" Content="{res:Loc AdminFilterEnabled}"/>
+                <theme:SettingsNote Text="{res:Loc AdminFilterManagedNote}" IsVisible="{Binding FilterIsServerManaged}"/>
+                <ItemsControl ItemsSource="{Binding FilterRules}" Margin="0,6,0,0">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="settings:CallRuleSetting">
+                      <Grid Margin="0,3" ColumnDefinitions="112,6,*,6,126,6,78,6,Auto">
+                        <ComboBox Grid.Column="0" HorizontalAlignment="Stretch" SelectedValueBinding="{ReflectionBinding Tag}" SelectedValue="{Binding MatchName, Mode=TwoWay}">
+                          <ComboBoxItem Tag="Number" Content="{res:Loc AdminRuleNumber}"/>
+                          <ComboBoxItem Tag="Prefix" Content="{res:Loc AdminRulePrefix}"/>
+                          <ComboBoxItem Tag="Category" Content="{res:Loc AdminRuleCategory}"/>
+                        </ComboBox>
+                        <TextBox Grid.Column="2" Height="33" FontFamily="Consolas" IsVisible="{Binding IsCategory, Converter={x:Static theme:Converters.Not}}" Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="{res:Loc AdminRuleValue}" AutomationProperties.Name="{res:Loc AdminRuleValue}"/>
+                        <ComboBox Grid.Column="2" HorizontalAlignment="Stretch" IsVisible="{Binding IsCategory}" SelectedValueBinding="{ReflectionBinding Tag}" SelectedValue="{Binding Value, Mode=TwoWay}">
+                          <ComboBoxItem Tag="Landline" Content="{res:Loc AdminCategoryLandline}"/>
+                          <ComboBoxItem Tag="Mobile" Content="{res:Loc AdminCategoryMobile}"/>
+                          <ComboBoxItem Tag="TollFree" Content="{res:Loc AdminCategoryTollFree}"/>
+                          <ComboBoxItem Tag="International" Content="{res:Loc AdminCategoryInternational}"/>
+                          <ComboBoxItem Tag="Hidden" Content="{res:Loc AdminCategoryHidden}"/>
+                          <ComboBoxItem Tag="Internal" Content="{res:Loc AdminCategoryInternal}"/>
+                          <ComboBoxItem Tag="Other" Content="{res:Loc AdminCategoryOther}"/>
+                        </ComboBox>
+                        <ComboBox Grid.Column="4" HorizontalAlignment="Stretch" SelectedValueBinding="{ReflectionBinding Tag}" SelectedValue="{Binding ActionName, Mode=TwoWay}">
+                          <ComboBoxItem Tag="Reject" Content="{res:Loc AdminActionReject}"/>
+                          <ComboBoxItem Tag="Skip" Content="{res:Loc AdminActionSkip}"/>
+                          <ComboBoxItem Tag="Silent" Content="{res:Loc AdminActionSilent}"/>
+                        </ComboBox>
+                        <TextBox Grid.Column="6" Height="33" Text="{Binding Comment, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="{res:Loc AdminRuleComment}" AutomationProperties.Name="{res:Loc AdminRuleComment}"/>
+                        <Button Grid.Column="8" Classes="settings" Padding="6,2" ToolTip.Tip="{res:Loc AdminMacroRemove}" Click="OnRuleRemoveClick">
+                          <theme:Icon Glyph="trash" Size="12"/>
+                        </Button>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                  <Button Classes="settings" Content="{res:Loc AdminRuleAdd}" Click="OnFilterAddClick"/>
+                  <Button Classes="settings" Margin="8,0,0,0" Content="{res:Loc AdminFilterBase}" Click="OnFilterBaseClick"/>
+                </StackPanel>
+                <theme:SettingsNote Margin="0,8,0,0" Text="{res:Loc AdminFilterNote}"/>
+              </theme:SettingsSection>
+            </StackPanel>
+            <StackPanel IsVisible="{Binding ShowsIncomingTransfer}">
+              <theme:SettingsSection Header="{res:Loc AdminTransferTitle}" Tag="settings.arrow-right">
+                <CheckBox Classes="switch" IsChecked="{Binding TransferEnabled}" Content="{res:Loc AdminTransferEnabled}"/>
+                <theme:SettingsNote Text="{res:Loc AdminTransferManagedNote}" IsVisible="{Binding TransferIsServerManaged}"/>
+                <ItemsControl ItemsSource="{Binding TransferRules}" Margin="0,6,0,0">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="settings:CallRuleSetting">
+                      <Grid Margin="0,3" ColumnDefinitions="112,6,*,6,140,6,0,6,Auto">
+                        <ComboBox Grid.Column="0" HorizontalAlignment="Stretch" SelectedValueBinding="{ReflectionBinding Tag}" SelectedValue="{Binding MatchName, Mode=TwoWay}">
+                          <ComboBoxItem Tag="Number" Content="{res:Loc AdminRuleNumber}"/>
+                          <ComboBoxItem Tag="Prefix" Content="{res:Loc AdminRulePrefix}"/>
+                          <ComboBoxItem Tag="Category" Content="{res:Loc AdminRuleCategory}"/>
+                        </ComboBox>
+                        <TextBox Grid.Column="2" Height="33" FontFamily="Consolas" IsVisible="{Binding IsCategory, Converter={x:Static theme:Converters.Not}}" Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="{res:Loc AdminRuleValue}" AutomationProperties.Name="{res:Loc AdminRuleValue}"/>
+                        <ComboBox Grid.Column="2" HorizontalAlignment="Stretch" IsVisible="{Binding IsCategory}" SelectedValueBinding="{ReflectionBinding Tag}" SelectedValue="{Binding Value, Mode=TwoWay}">
+                          <ComboBoxItem Tag="Landline" Content="{res:Loc AdminCategoryLandline}"/>
+                          <ComboBoxItem Tag="Mobile" Content="{res:Loc AdminCategoryMobile}"/>
+                          <ComboBoxItem Tag="TollFree" Content="{res:Loc AdminCategoryTollFree}"/>
+                          <ComboBoxItem Tag="International" Content="{res:Loc AdminCategoryInternational}"/>
+                          <ComboBoxItem Tag="Hidden" Content="{res:Loc AdminCategoryHidden}"/>
+                          <ComboBoxItem Tag="Internal" Content="{res:Loc AdminCategoryInternal}"/>
+                          <ComboBoxItem Tag="Other" Content="{res:Loc AdminCategoryOther}"/>
+                        </ComboBox>
+                        <TextBox Grid.Column="4" Height="33" FontFamily="Consolas" Text="{Binding Target, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="{res:Loc AdminRuleTarget}" AutomationProperties.Name="{res:Loc AdminRuleTarget}"/>
+                        <Button Grid.Column="8" Classes="settings" Padding="6,2" ToolTip.Tip="{res:Loc AdminMacroRemove}" Click="OnRuleRemoveClick">
+                          <theme:Icon Glyph="trash" Size="12"/>
+                        </Button>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                  <Button Classes="settings" Content="{res:Loc AdminRuleAdd}" Click="OnTransferAddClick"/>
+                </StackPanel>
+                <theme:SettingsNote Margin="0,8,0,0" Text="{res:Loc AdminTransferNote}"/>
               </theme:SettingsSection>
             </StackPanel>
             <StackPanel IsVisible="{Binding ShowsIncomingGuard}">

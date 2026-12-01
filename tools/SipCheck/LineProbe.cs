@@ -241,7 +241,8 @@ internal sealed class LineProbe(SipUserAgent agent, VoiceAudioBus bus, MediaSecu
         bool reject,
         string? conferenceCode,
         MediaSecurityPolicy security,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? transferTo = null)
     {
         using VoiceAudioBus bus = ProbeAudio.MakeBus();
         using var probe = new LineProbe(agent, bus, security);
@@ -313,6 +314,29 @@ internal sealed class LineProbe(SipUserAgent agent, VoiceAudioBus bus, MediaSecu
                 .SendConferenceCodeAsync(conferenceCode)
                 .ConfigureAwait(false);
             Console.WriteLine($"   конференция {conferenceCode}: {Describe(outcome)}");
+        }
+
+        if (transferTo is not null)
+        {
+            Console.WriteLine($"-> автоперевод на {transferTo}");
+            await foreach (SipTransferEvent step in agent.Transfer(incoming.CallId, transferTo).WithCancellation(cancellationToken))
+            {
+                Console.WriteLine($"   перевод: {step}");
+                if (step is SipTransferEvent.Succeeded)
+                {
+                    Console.WriteLine("[v] перевод выполнен");
+                    return true;
+                }
+
+                if (step is SipTransferEvent.Failed)
+                {
+                    Console.WriteLine("[x] перевод не удался");
+                    await agent.HangUpAsync(incoming.CallId).ConfigureAwait(false);
+                    return false;
+                }
+            }
+
+            return false;
         }
 
         await Task.Delay(TimeSpan.FromSeconds(talkSeconds), cancellationToken).ConfigureAwait(false);

@@ -161,7 +161,7 @@ public sealed class IncomingCallPresenter : IIncomingCallView, IDisposable
     internal Action? WindowPriorityChanged { get; init; }
 
     /// <summary>Показывает окно и берёт вызов под защиту.</summary>
-    public void Show(IncomingCallSubject subject, CallGuardPolicy policy, Action onAnswer, Action onDecline)
+    public void Show(IncomingCallSubject subject, CallGuardPolicy policy, Action onAnswer, Action onDecline, bool silent = false)
     {
         ArgumentNullException.ThrowIfNull(policy);
 
@@ -249,7 +249,15 @@ public sealed class IncomingCallPresenter : IIncomingCallView, IDisposable
 
         // Звонок — после показа: устройство открывается десятки миллисекунд,
         // и делать это до показа значит задержать саму карточку.
-        StartRingtone?.Invoke();
+        // «Без звука» по фильтру входящих: карточка та же, рингтона нет.
+        if (silent)
+        {
+            _log("окно входящего: без звука по фильтру");
+        }
+        else
+        {
+            StartRingtone?.Invoke();
+        }
     }
 
     /// <summary>Убирает окно и закрывает отчёт.</summary>

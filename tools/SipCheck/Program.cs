@@ -58,6 +58,13 @@ internal static class Program
             new DigestAuthentication.Credentials(user, password),
             channel);
 
+        // Отсев спама — тот же путь, что в приложении: до заведения вызова.
+        if (options.Screen is { Count: > 0 } screened)
+        {
+            agent.ScreenIncoming = offer => screened.Contains(offer.CallerNumber) ? options.ScreenStatus : null;
+            Console.WriteLine($"   отсев: {string.Join(", ", screened)} -> {options.ScreenStatus.ToString(CultureInfo.InvariantCulture)}");
+        }
+
         Console.WriteLine(
             $"-> {account.SignalingEndpoint} по {transport.ProtocolName()}, номер {user}, "
                 + $"держим {options.Duration.ToString(CultureInfo.InvariantCulture)} с");
@@ -102,7 +109,7 @@ internal static class Program
         {
             bool passed = await LineProbe.RunAnswerAsync(
                 agent, incoming!.Reader, options.Duration, options.Talk, options.Reject, options.Conference,
-                security, stopping.Token);
+                security, stopping.Token, options.TransferTo);
             await ShutdownAsync(agent, stopping, printer);
             return passed ? 0 : 1;
         }
@@ -175,6 +182,9 @@ internal static class Program
           --consult <номер>     консультационный перевод: REFER с Replaces (с --call)
           --answer              дождаться входящего и снять трубку
           --reject              дождаться входящего и ответить 486
+          --screen <номера>     отсечь эти номера в агенте до заведения вызова (с --answer)
+          --screen-status <код> код отсева: 480, 486 или 603, по умолчанию 480
+          --transfer-to <номер> после ответа сразу перевести вслепую (с --answer)
           --conference <код>    отправить код тонами по активной линии (с --call или --answer);
                         момент отправки задаёт --hold, по умолчанию через 4 с
           --srtp                звук только по SDES-SRTP, как пир с encryption=yes;
@@ -228,6 +238,10 @@ internal static class Program
                             $"<- входящий от {call.Call.DisplayNumber} на {call.Call.CalledNumber},"
                                 + " отклоняем: стенд запущен не в режиме приёма");
                         await agent.RejectIncomingCallAsync(call.Call.CallId);
+                        break;
+
+                    case SipUserAgentEvent.IncomingScreened spam:
+                        Console.WriteLine($"[v] отсечён фильтром: {spam.CallerNumber} -> {spam.Status.ToString(CultureInfo.InvariantCulture)}");
                         break;
 
                     case SipUserAgentEvent.UnsupportedRequest unsupported:
@@ -336,6 +350,14 @@ internal static class Program
         /// <summary>Предлагать и принимать звук только по SDES-SRTP.</summary>
         public bool Srtp { get; init; }
 
+        /// <summary>Номера, которые агент отсекает до заведения вызова.</summary>
+        public IReadOnlySet<string>? Screen { get; init; }
+
+        public int ScreenStatus { get; init; } = 480;
+
+        /// <summary>После ответа сразу перевести вслепую — проверка автоперевода.</summary>
+        public string? TransferTo { get; init; }
+
         public static CommandLineOptions Parse(string[] arguments)
         {
             Dictionary<string, string> values = new(StringComparer.Ordinal);
@@ -402,6 +424,14 @@ internal static class Program
                 Conference = values.GetValueOrDefault("conference") is { Length: > 0 } conference
                     ? conference
                     : null,
+                Screen = values.GetValueOrDefault("screen") is { Length: > 0 } screen
+                    ? screen.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal)
+                    : null,
+                ScreenStatus = values.GetValueOrDefault("screen-status") is { Length: > 0 } status
+                    && int.TryParse(status, NumberStyles.None, CultureInfo.InvariantCulture, out int parsedStatus)
+                        ? parsedStatus
+                        : 480,
+                TransferTo = values.GetValueOrDefault("transfer-to") is { Length: > 0 } transferTo ? transferTo : null,
             };
         }
     }
