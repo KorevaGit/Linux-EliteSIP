@@ -15,24 +15,30 @@ internal readonly record struct PointerMotion(int X, int Y, bool FromXTest);
 /// <c>XTestFakeButtonEvent</c>, большинство автокликеров и x11vnc.</param>
 internal readonly record struct PointerPress(int SourceId, string Device, bool FromXTest);
 
-internal readonly record struct MouseEdge(uint Time, int X, int Y);
-internal readonly record struct MouseGesture(MouseEdge Down, uint ReleasedAt);
+/// <summary>Серверное время нажатия и отпускания одного щелчка.</summary>
+///
+/// <remarks>
+/// Координат здесь нет намеренно: у настоящей мыши они дробные, и X-сервер,
+/// Avalonia и мы округляем их по-разному — сверка по пикселю отклоняла живые
+/// нажатия (1.0.12). Время события на окне карточки определяет его однозначно.
+/// </remarks>
+internal readonly record struct MouseGesture(uint PressedAt, uint ReleasedAt);
 
 internal sealed class WindowClickEvidence
 {
-    private (MouseEdge Edge, PointerPress Source)? _down;
+    private (uint Time, PointerPress Source)? _down;
     private (MouseGesture Gesture, PointerPress Source)? _click;
 
-    internal void Down(MouseEdge edge, PointerPress source)
+    internal void Down(uint time, PointerPress source)
     {
         _click = null;
-        _down = (edge, source);
+        _down = (time, source);
     }
 
     internal void Up(uint time, int sourceId)
     {
         _click = _down is { } down && down.Source.SourceId == sourceId
-            ? (new MouseGesture(down.Edge, time), down.Source) : null;
+            ? (new MouseGesture(down.Time, time), down.Source) : null;
         _down = null;
     }
 
@@ -395,8 +401,7 @@ internal sealed unsafe class PointerWatch : IDisposable
                         var device = (XInput.XIDeviceEventHead*)cookie->Data;
                         if (device->Detail == 1 && device->Event == _window)
                         {
-                            var edge = new MouseEdge((uint)device->Time, (int)Math.Round(device->RootX), (int)Math.Round(device->RootY));
-                            _click.Down(edge, new PointerPress(device->SourceId, DeviceName(device->SourceId), _xtest.Contains(device->SourceId)));
+                            _click.Down((uint)device->Time, new PointerPress(device->SourceId, DeviceName(device->SourceId), _xtest.Contains(device->SourceId)));
                         }
 
                         break;

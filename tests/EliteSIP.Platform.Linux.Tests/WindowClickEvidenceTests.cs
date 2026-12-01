@@ -2,30 +2,42 @@ namespace EliteSIP.Platform.Linux.Tests;
 
 public sealed class WindowClickEvidenceTests
 {
-    private static readonly MouseEdge Down = new(1000, 101, 202);
     private static readonly PointerPress Mouse = new(8, "mouse", false);
 
     [Fact]
     public void LongHoldIsCorrelatedByBothEventsAndConsumedOnce()
     {
         var evidence = new WindowClickEvidence();
-        evidence.Down(Down, Mouse);
+        evidence.Down(1000, Mouse);
         evidence.Up(6000, Mouse.SourceId);
-        var gesture = new MouseGesture(Down, 6000);
+        var gesture = new MouseGesture(1000, 6000);
         Assert.Equal(Mouse, evidence.Take(gesture));
         Assert.Null(evidence.Take(gesture));
     }
 
-    [Theory]
-    [InlineData(1001, 101, 202, 2000, 8)]
-    [InlineData(1000, 150, 202, 2000, 8)]
-    [InlineData(1000, 101, 202, 2010, 8)]
-    [InlineData(1000, 101, 202, 2000, 4)]
-    public void DifferentGestureOrDeviceDoesNotAuthorizeAnswer(int time, int x, int y, int up, int id)
+    /// <summary>
+    /// 1.0.12 сверяла ещё и пиксель нажатия. У настоящей мыши координаты
+    /// дробные, округление у X-сервера и Avalonia разное — живые нажатия
+    /// отклонялись. Щелчок опознаётся серверным временем обоих событий.
+    /// </summary>
+    [Fact]
+    public void RealMouseClickIsRecognisedByServerTimesAlone()
     {
         var evidence = new WindowClickEvidence();
-        evidence.Down(Down, Mouse);
+        evidence.Down(605048, Mouse);
+        evidence.Up(605111, Mouse.SourceId);
+        Assert.Equal(Mouse, evidence.Take(new MouseGesture(605048, 605111)));
+    }
+
+    [Theory]
+    [InlineData(1001, 2000, 8)]
+    [InlineData(1000, 2010, 8)]
+    [InlineData(1000, 2000, 4)]
+    public void DifferentGestureOrDeviceDoesNotAuthorizeAnswer(int down, int up, int id)
+    {
+        var evidence = new WindowClickEvidence();
+        evidence.Down(1000, Mouse);
         evidence.Up(2000, id);
-        Assert.Null(evidence.Take(new MouseGesture(new MouseEdge((uint)time, x, y), (uint)up)));
+        Assert.Null(evidence.Take(new MouseGesture((uint)down, (uint)up)));
     }
 }

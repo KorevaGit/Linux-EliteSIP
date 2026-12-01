@@ -28,12 +28,12 @@ namespace EliteSIP.App.Incoming;
 /// </remarks>
 public sealed class GuardedButton : Button
 {
-    private (IPointer Pointer, MouseEdge Edge)? _down;
+    private (IPointer Pointer, uint Time)? _down;
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         _down = e.Pointer.Type == PointerType.Mouse && e.GetCurrentPoint(this).Properties.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed
-            ? (e.Pointer, Edge(e)) : null;
+            ? (e.Pointer, (uint)e.Timestamp) : null;
         base.OnPointerPressed(e);
     }
 
@@ -55,15 +55,9 @@ public sealed class GuardedButton : Button
         }
 
         // Button executes its command synchronously inside the release handler.
-        window.ReleasingTarget = (digit[0], new MouseGesture(held.Edge, (uint)e.Timestamp));
+        window.ReleasingTarget = (digit[0], new MouseGesture(held.Time, (uint)e.Timestamp));
         try { base.OnPointerReleased(e); }
         finally { window.ReleasingTarget = null; }
-    }
-
-    private MouseEdge Edge(PointerEventArgs e)
-    {
-        var pixel = this.PointToScreen(e.GetPosition(this));
-        return new MouseEdge((uint)e.Timestamp, pixel.X, pixel.Y);
     }
 
     protected override Type StyleKeyOverride => typeof(Button);
