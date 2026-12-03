@@ -107,6 +107,7 @@ public sealed class PanelLayoutTests
         {
             model.Tick();
             Dispatcher.UIThread.RunJobs();
+            window.FindControl<EliteSIP.App.Theme.LevelMeter>("CallMicrophoneMeter")!.Level = 0.25;
             Snapshot.Save(window.CaptureRenderedFrame()!, "panel-call-header");
             Rect Box(string name)
             {
