@@ -502,6 +502,22 @@ public sealed partial class App
                     : diagnostics.FlushForSupport() + Environment.NewLine + diagnostics.History()),
                 ["history-status.txt"] = System.Text.Encoding.UTF8.GetBytes(history?.DiagnosticSummary() ?? "история не открыта"),
             };
+            const string systemReport = "/run/elitelinux-diagnostics/system.txt";
+            try
+            {
+                using var report = File.OpenRead(systemReport);
+                if (report.Length is > 0 and <= 128 * 1024)
+                {
+                    var bytes = new byte[(int)report.Length];
+                    report.ReadExactly(bytes);
+                    extras["elitelinux-system.txt"] = bytes;
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // На других дистрибутивах и до первого отчёта сохраняем обычный архив.
+            }
+
             return SupportArchive.MakeFromDirectory(directory, summary, destination, log, extras);
         });
     }

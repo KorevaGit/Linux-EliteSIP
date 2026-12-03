@@ -16,7 +16,10 @@ internal static class MachinePlatform
         OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux";
 
     /// <summary>Название системы: «Linux Mint 22.3»; не нашлось — описание среды .NET.</summary>
-    internal static string Name { get; } = HeaderSafe(
+    internal static string Name => OperatingSystem.IsLinux() && ReadEliteLinuxRelease() is { } release
+        ? HeaderSafe(release) : DefaultName;
+
+    private static string DefaultName { get; } = HeaderSafe(
         (OperatingSystem.IsLinux() ? PrettyName(ReadOsRelease()) : null) ?? RuntimeInformation.OSDescription);
 
     /// <summary><c>PRETTY_NAME</c> из содержимого <c>/etc/os-release</c>.</summary>
@@ -55,6 +58,19 @@ internal static class MachinePlatform
         }
 
         return safe.ToString().Trim();
+    }
+
+    private static string? ReadEliteLinuxRelease()
+    {
+        try
+        {
+            var release = File.ReadAllText("/etc/elite-release").Trim();
+            return release.StartsWith("EliteLinux ", StringComparison.Ordinal) ? release : null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private static string? ReadOsRelease()
