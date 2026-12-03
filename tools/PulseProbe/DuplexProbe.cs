@@ -149,6 +149,7 @@ internal sealed unsafe class DuplexProbe
 
     private static void WaitReady(PulseConnection connection, nint capture, nint playback)
     {
+        long deadline = Environment.TickCount64 + 3000;
         while (true)
         {
             int a = LibPulse.StreamGetState(capture);
@@ -163,7 +164,12 @@ internal sealed unsafe class DuplexProbe
                 throw new InvalidOperationException($"поток не поднялся: {LibPulse.StrError(LibPulse.ContextErrno(connection.Context))}");
             }
 
-            connection.Wait();
+            if (Environment.TickCount64 >= deadline)
+            {
+                throw new TimeoutException("потоки PulseAudio не готовы");
+            }
+
+            connection.PollUnlocked(deadline);
         }
     }
 
