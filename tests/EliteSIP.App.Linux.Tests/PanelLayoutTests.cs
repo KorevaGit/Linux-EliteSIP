@@ -97,7 +97,7 @@ public sealed class PanelLayoutTests
     [AvaloniaFact]
     public void Время_справа_внизу_а_номер_и_состояние_под_именем()
     {
-        var model = new PanelViewModel { CallStatus = "Разговор" };
+        var model = new PanelViewModel { CallStatus = "Разговор", CanControlMedia = true };
         var line = new CallLineViewModel { CallId = "one", SecondaryNumber = "172", Title = "Очень длинное название собеседника", IsActive = true, ConnectedAt = DateTimeOffset.Now.AddSeconds(-34) };
         model.Lines.Add(line);
         model.ActiveLine = line;
@@ -120,6 +120,11 @@ public sealed class PanelLayoutTests
             Assert.True(duration.Height < 30);
             Assert.True(Box("CallNumberPart").Width > 0);
             Assert.InRange(Box("CallStatusLabel").Left - Box("CallNumberPart").Right, -1, 1);
+            var meter = Box("CallMicrophoneMeter");
+            var status = Box("CallStatusLabel");
+            Assert.InRange(meter.Left, status.Right, duration.Left);
+            Assert.InRange(meter.Right, meter.Left, duration.Left);
+            Assert.InRange(meter.Center.Y - status.Center.Y, -1, 1);
 
             // Без номера состояние встаёт на его место у левого края.
             line.SecondaryNumber = string.Empty;

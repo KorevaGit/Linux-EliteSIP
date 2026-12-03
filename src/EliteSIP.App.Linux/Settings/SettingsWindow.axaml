@@ -253,6 +253,9 @@
                     <theme:Icon Glyph="settings.volume-2" Size="18" VerticalAlignment="Center" HorizontalAlignment="Left"/>
                   </Grid>
                 </CheckBox>
+                <CheckBox Classes="switch" IsChecked="{Binding Settings.Audio.RejectIncomingDuringAudioRecovery}">
+                  <TextBlock Text="{res:Loc AudioRejectDuringRecovery}" TextWrapping="Wrap"/>
+                </CheckBox>
                 <CheckBox Classes="switch" IsChecked="{Binding Settings.Audio.NoiseSuppression}" Tag="Processor">
                   <Grid>
                     <Grid.ColumnDefinitions>

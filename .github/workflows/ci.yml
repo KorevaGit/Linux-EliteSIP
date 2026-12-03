@@ -88,6 +88,10 @@ jobs:
               ./usr/lib/systemd/system/elitesip-updater.timer \
               ./usr/lib/systemd/system/elitesip-updater.path \
               ./usr/lib/systemd/user/elitesip.service \
+              ./usr/lib/udev/rules.d/61-elitesip-usb-audio-power.rules \
+              ./usr/libexec/elitesip-rebind-usb-audio \
+              ./usr/lib/systemd/system/elitesip-rebind-usb-audio@.service \
+              ./usr/share/polkit-1/rules.d/60-elitesip-usb-audio.rules \
               ./etc/xdg/autostart/elitesip.desktop \
               ./usr/share/doc/elitesip/copyright \
               ./usr/share/doc/elitesip/changelog.gz; do

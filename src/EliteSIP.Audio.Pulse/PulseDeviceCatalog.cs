@@ -50,6 +50,11 @@ public static class PulseDeviceCatalog
         }
     }
 
+    internal static PulseDevice? BuiltInSpeaker(PulseSnapshot snapshot) =>
+        snapshot.Of(AudioDeviceDirection.Render).FirstOrDefault(device =>
+            device.Transport == AudioTransport.BuiltIn && !device.PortUnplugged
+            && device.PortName?.Contains("speaker", StringComparison.OrdinalIgnoreCase) == true);
+
     /// <summary>
     /// Запасной микрофон взамен молчащего — по общим правилам продукта.
     /// </summary>

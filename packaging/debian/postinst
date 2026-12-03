@@ -16,6 +16,11 @@ case "$1" in
         install -d -o root -g root -m 0700 /var/lib/elitesip/updater
         install -d -o root -g root -m 0755 /var/lib/elitesip/update-report
 
+        if command -v udevadm >/dev/null 2>&1 && udevadm control --reload-rules; then
+            udevadm trigger --action=change --subsystem-match=usb \
+                --property-match=DEVTYPE=usb_interface --attr-match=bInterfaceClass=01 || true
+        fi
+
         if [ -d /run/systemd/system ]; then
             systemctl daemon-reload || true
             systemctl enable --now elitesip-updater.timer elitesip-updater.path || true

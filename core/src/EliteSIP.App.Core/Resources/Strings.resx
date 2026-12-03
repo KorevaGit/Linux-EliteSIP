@@ -189,6 +189,9 @@
   <data name="AudioRelease" xml:space="preserve">
     <value>Release the headphones between calls</value>
   </data>
+  <data name="AudioRejectDuringRecovery" xml:space="preserve">
+    <value>Return Busy to incoming calls while audio recovers</value>
+  </data>
   <data name="AudioNoiseSuppression" xml:space="preserve">
     <value>Noise suppression</value>
   </data>
@@ -1295,6 +1298,9 @@
     <value>Audio lost</value>
   </data>
   <data name="StatusMicUnavailable" xml:space="preserve"><value>Microphone unavailable. You can still hear the other party.</value></data>
+  <data name="StatusMicStalled" xml:space="preserve">
+    <value>The microphone stopped sending audio. Check the connection.</value>
+  </data>
   <data name="StatusMicSilent" xml:space="preserve">
     <value>Microphone is silent</value>
   </data>

@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+
+interface=${1-}
+case "$interface" in
+    ""|*[!0-9.:-]*) exit 2 ;;
+esac
+if ! printf '%s\n' "$interface" | grep -Eq '^[0-9]+-[0-9]+(\.[0-9]+)*:[0-9]+\.[0-9]+$'; then
+    exit 2
+fi
+
+driver=/sys/bus/usb/drivers/snd-usb-audio
+device=/sys/bus/usb/devices/$interface
+[ -L "$driver/$interface" ] && [ "$(cat "$device/bInterfaceClass")" = 01 ] || exit 0
+
+# The service owns this directory. Keep the limit across inactive unit instances.
+state=/run/elitesip-usb-audio-repair
+exec 9>"$state/lock"
+flock -x 9
+read -r uptime _ < /proc/uptime
+now=${uptime%%.*}
+attempts="$state/attempts"
+recent=$(awk -v now="$now" '$1 > now - 3600 && $1 <= now' "$attempts" 2>/dev/null || :)
+last=$(printf '%s
+' "$recent" | tail -n 1)
+if [ -n "$last" ] && [ "$((now - last))" -lt 120 ]; then
+    exit 0
+fi
+if [ "$(printf '%s
+' "$recent" | grep -c '[0-9]' || :)" -ge 5 ]; then
+    exit 0
+fi
+printf '%s
+%s
+' "$recent" "$now" > "$attempts"
+
+printf '%s' "$interface" > "$driver/unbind"
+printf '%s' "$interface" > "$driver/bind"
+printf 'EliteSIP: USB audio interface %s rebound\n' "$interface"

@@ -40,6 +40,9 @@ public partial class PanelWindow : Window
     internal const double MinimumMacroHeight = 30;
 
     private readonly DispatcherTimer _clock;
+    private readonly DispatcherTimer _microphoneMeterClock;
+
+    internal Func<double>? ReadMicrophoneLevel { get; init; }
 
     /// <summary>Нижняя кромка в пикселях экрана — то, что держится при росте окна.</summary>
     private int _bottomEdge;
@@ -77,6 +80,12 @@ public partial class PanelWindow : Window
         UpdateRows();
 
         VolumeSlider.Attach(PeerVolume);
+        _microphoneMeterClock = new DispatcherTimer(TimeSpan.FromMilliseconds(100), DispatcherPriority.Background, (_, _) =>
+        {
+            CallMicrophoneMeter.Level = IsVisible && WindowState != WindowState.Minimized
+                ? ReadMicrophoneLevel?.Invoke() ?? 0
+                : 0;
+        });
         VolumeSlider.Attach(MicrophoneVolume);
     }
 
@@ -224,6 +233,7 @@ public partial class PanelWindow : Window
     {
         _opened = false;
         _clock.Stop();
+        _microphoneMeterClock.Stop();
         Model.PropertyChanged -= OnModelChanged;
         base.OnClosed(e);
     }
@@ -243,6 +253,16 @@ public partial class PanelWindow : Window
 
     private void UpdateClock()
     {
+        if (_opened && Model.IsInCall)
+        {
+            _microphoneMeterClock.Start();
+        }
+        else
+        {
+            _microphoneMeterClock.Stop();
+            CallMicrophoneMeter.Level = 0;
+        }
+
         if (_opened && Model.Lines.Count > 0)
         {
             if (!_clock.IsEnabled)

@@ -73,6 +73,7 @@ internal static class ConfigApply
         {
             settings.Panel.PresetID = config.PresetID;
             settings.Panel.AppliedRevision = 0;
+            settings.Panel.AutoHoldOnAudioFailure = false;
         }
 
         if (config.PresetName.Length > 0)
@@ -93,6 +94,8 @@ internal static class ConfigApply
                 }
             }
         }
+
+        settings.Panel.SleepPolicy = config.Sleep;
 
         ApplyAdminPassword(settings, config.AdminPassword, adminAccess, log);
         NoteWorkFormatLock(settings, config.WorkFormatLocked && PanelSettings.SiteOf(config.WorkFormat) is not null ? config.WorkFormat : string.Empty, log);

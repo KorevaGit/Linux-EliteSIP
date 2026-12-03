@@ -78,6 +78,11 @@ internal sealed class SessionLifetime : IDisposable
 
     private DBusConnection? _system;
     private SafeFileHandle? _shutdownDelay;
+    private SafeFileHandle? _idleDelay;
+    private bool _idleRequested;
+    private bool _idleRequestPending;
+    private bool _disposed;
+
     private bool _ended;
 
     /// <summary>Путь нашего клиента у менеджера сеанса; <see langword="null"/> — не зарегистрированы.</summary>
@@ -144,6 +149,13 @@ internal sealed class SessionLifetime : IDisposable
 
     public void Dispose()
     {
+        lock (_gate)
+        {
+            _disposed = true;
+            _idleDelay?.Dispose();
+            _idleDelay = null;
+        }
+
         foreach (var subscription in _subscriptions)
         {
             subscription.Dispose();
@@ -337,6 +349,64 @@ internal sealed class SessionLifetime : IDisposable
     }
 
 
+    internal async Task SetIdleInhibitedAsync(bool inhibit)
+    {
+        DBusConnection system;
+        lock (_gate)
+        {
+            if (_disposed || _ended)
+            {
+                return;
+            }
+
+            _idleRequested = inhibit;
+            if (!inhibit)
+            {
+                _idleDelay?.Dispose();
+                _idleDelay = null;
+                return;
+            }
+
+            if (_idleDelay is not null || _idleRequestPending || _system is not { } connection)
+            {
+                return;
+            }
+
+            system = connection;
+            _idleRequestPending = true;
+        }
+
+        try
+        {
+            var handle = await system.CallMethodAsync(
+                InhibitMessage(system, "idle", "автоматический сон рабочего места", "block"),
+                static (message, _) => message.GetBodyReader().ReadHandle<SafeFileHandle>(), null)
+                .ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (_disposed || _ended || !_idleRequested)
+                {
+                    handle.Dispose();
+                }
+                else
+                {
+                    _idleDelay = handle;
+                }
+            }
+        }
+        catch (Exception error) when (error is DBusExceptionBase or ObjectDisposedException)
+        {
+            _log($"сеанс: блокировка простоя недоступна ({error.Message})");
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _idleRequestPending = false;
+            }
+        }
+    }
+
     private async Task TakeShutdownDelayAsync()
     {
         if (_system is null)
@@ -347,7 +417,7 @@ internal sealed class SessionLifetime : IDisposable
         try
         {
             var handle = await _system.CallMethodAsync(
-                    InhibitMessage(_system),
+                    InhibitMessage(_system, "shutdown", "снятие регистрации SIP", "delay"),
                     static (message, _) => message.GetBodyReader().ReadHandle<SafeFileHandle>(),
                     null)
                 .ConfigureAwait(false);
@@ -373,14 +443,14 @@ internal sealed class SessionLifetime : IDisposable
         }
     }
 
-    private static MessageBuffer InhibitMessage(DBusConnection connection)
+    private static MessageBuffer InhibitMessage(DBusConnection connection, string what, string reason, string mode)
     {
         using var writer = connection.GetMessageWriter();
         writer.WriteMethodCallHeader(Logind, ManagerPath, ManagerInterface, "Inhibit", "ssss", MessageFlags.None);
-        writer.WriteString("shutdown");
+        writer.WriteString(what);
         writer.WriteString("EliteSIP");
-        writer.WriteString("снятие регистрации SIP");
-        writer.WriteString("delay");
+        writer.WriteString(reason);
+        writer.WriteString(mode);
 
         return writer.CreateMessage();
     }

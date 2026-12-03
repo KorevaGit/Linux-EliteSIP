@@ -192,6 +192,21 @@ public sealed class LineController(ILineSignaling signaling, Action<string>? onD
         return true;
     }
 
+    public bool TryRecoverActiveAudio(string callId)
+    {
+        lock (_gate)
+        {
+            if (Find(callId) is not { IsActive: true } line)
+            {
+                return false;
+            }
+
+            line.Media.ResumeAudio();
+            ApplyAudioStateLocked();
+            return line.Media.OwnsAudio;
+        }
+    }
+
     /// <summary>
     /// Убирает завершившуюся линию.
     ///
@@ -350,11 +365,9 @@ public sealed class LineController(ILineSignaling signaling, Action<string>? onD
             }
 
             line = found;
-            line.IsHeldByOperator = held;
-            ApplyAudioStateLocked();
         }
 
-        return await SetHoldAsync(line, held).ConfigureAwait(false);
+        return await SetHoldAsync(line, held, applyLocalState: true).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -632,7 +645,7 @@ public sealed class LineController(ILineSignaling signaling, Action<string>? onD
     /// Дешёвый случай — сменилось только направление; ради него трогать звуковую
     /// карту нельзя, пересборка тракта слышна как провал.
     /// </summary>
-    private async Task<bool> SetHoldAsync(CallLine line, bool held)
+    private async Task<bool> SetHoldAsync(CallLine line, bool held, bool applyLocalState = false)
     {
         lock (_gate)
         {
@@ -643,6 +656,11 @@ public sealed class LineController(ILineSignaling signaling, Action<string>? onD
             }
 
             line.IsRenegotiating = true;
+            if (applyLocalState)
+            {
+                line.IsHeldByOperator = held;
+                ApplyAudioStateLocked();
+            }
         }
 
         try
@@ -675,6 +693,12 @@ public sealed class LineController(ILineSignaling signaling, Action<string>? onD
         }
         catch (SdpParseException failure)
         {
+            lock (_gate)
+            {
+                line.IsHeldByOperator = !held;
+                ApplyAudioStateLocked();
+            }
+
             Diagnose($"линия {line.CallId}: ответ на повторный INVITE не разобран ({failure.Message})");
             return false;
         }

@@ -40,9 +40,10 @@ internal sealed unsafe class PulseConnection : IDisposable
     /// Подключается к серверу и ждёт готовности. <c>null</c> — сервера нет или
     /// он отказал; причина — в <paramref name="failure"/>.
     /// </summary>
-    internal static PulseConnection? Connect(string applicationName, out string? failure)
+    internal static PulseConnection? Connect(string applicationName, out string? failure, long? deadline = null)
     {
         failure = null;
+        long expires = deadline ?? Environment.TickCount64 + 3000;
         nint loop = LibPulse.ThreadedMainloopNew();
         if (loop == 0)
         {
@@ -99,7 +100,15 @@ internal sealed unsafe class PulseConnection : IDisposable
                     return null;
                 }
 
-                LibPulse.ThreadedMainloopWait(loop);
+                if (Environment.TickCount64 >= expires)
+                {
+                    failure = "звуковой сервер не ответил вовремя";
+                    LibPulse.ThreadedMainloopUnlock(loop);
+                    connection.Dispose();
+                    return null;
+                }
+
+                connection.PollUnlocked(expires);
             }
         }
         finally
@@ -120,7 +129,14 @@ internal sealed unsafe class PulseConnection : IDisposable
         return new LoopLock(_loop);
     }
 
-    internal void Wait() => LibPulse.ThreadedMainloopWait(_loop);
+    // Called with the mainloop lock held; callbacks must be able to run while we wait.
+    internal void PollUnlocked(long deadline)
+    {
+        int delay = (int)Math.Clamp(deadline - Environment.TickCount64, 0, 10);
+        LibPulse.ThreadedMainloopUnlock(_loop);
+        try { Thread.Sleep(delay); }
+        finally { LibPulse.ThreadedMainloopLock(_loop); }
+    }
 
     internal void Signal() => LibPulse.ThreadedMainloopSignal(_loop, 0);
 

@@ -16,6 +16,7 @@ using EliteSIP.App.Settings;
 using EliteSIP.App.Shell;
 using EliteSIP.App.Theme;
 using EliteSIP.CallHistory;
+using EliteSIP.Audio.Pulse;
 using EliteSIP.Diagnostics;
 using EliteSIP.Platform.Linux;
 
@@ -46,6 +47,13 @@ namespace EliteSIP.App;
 /// </remarks>
 public sealed partial class App : Application, IDisposable
 {
+    private DispatcherTimer? _idleCaptureTimer;
+    private DispatcherTimer? _sleepPolicyTimer;
+    private bool _idleCaptureRunning;
+    private string? _idleCaptureInput;
+    private int _idleCaptureFailures;
+    private bool _idleCaptureWarning;
+    private long? _idleCaptureLastAlert;
     private readonly Stopwatch _startup = Stopwatch.StartNew();
     private readonly List<string> _marks = [];
     private long _lastMark;
@@ -266,6 +274,7 @@ public sealed partial class App : Application, IDisposable
 
         _panelWindow = new PanelWindow(_panel)
         {
+            ReadMicrophoneLevel = () => _phone?.TakeCallLevels()?.Voice ?? 0,
             RestorePlacement = () => _settings.Placement is { Left: { } left, Top: { } top } ? (left, top) : null,
             SavePlacement = (left, top) =>
             {
@@ -308,6 +317,9 @@ public sealed partial class App : Application, IDisposable
         StartPanelLine(_settings, _access, _panel);
         WireAccount(_settings, _panel);
         StartSessionWatch();
+        _idleCaptureTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(20) };
+        _idleCaptureTimer.Tick += CheckIdleCapture;
+        _idleCaptureTimer.Start();
         Mark("сеть");
 
         var beforeConnect = _startup.ElapsedMilliseconds;
@@ -475,7 +487,10 @@ public sealed partial class App : Application, IDisposable
         ClientEventLog.Shared.Start(() => _settings!, Log);
         ClientEventLog.Shared.BeginSession();
         _runtimeDiagnostics = new RuntimeDiagnostics(Log,
-            () => (settings.Audio.InputDeviceId, settings.Audio.OutputDeviceId));
+            () => (settings.Audio.InputDeviceId, settings.Audio.OutputDeviceId))
+        {
+            CaptureRouteChanged = () => Dispatcher.UIThread.Post(ScheduleIdleCaptureCheck),
+        };
         ReportConfirmedUpdate(settings.Maintenance);
         _phone!.RecoverConnection = () => Reconnect("канал закрыт");
         _phone.Answered = () => Dispatcher.UIThread.Post(ShowPanel);
@@ -612,13 +627,33 @@ public sealed partial class App : Application, IDisposable
 
         // Без ожидания: сигналы logind и менеджера сеанса подпишутся за
         // миллисекунды, а запуск панели ждать их не должен.
+        _session.Resumed += () => Dispatcher.UIThread.Post(ScheduleIdleCaptureCheck);
         _ = Task.Run(_session.StartAsync);
+
+        _sleepPolicyTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        _sleepPolicyTimer.Tick += (_, _) => ApplySleepPolicy();
+        _sleepPolicyTimer.Start();
 
         _networkWatch = new global::EliteSIP.Platform.Linux.NetworkWatch(
             _ui,
             _session,
             onNetworkChanged: () => Reconnect("сеть сменилась"),
             onResume: () => Reconnect("машина проснулась"));
+    }
+
+    private void ApplySleepPolicy()
+    {
+        if (_settings is not { } settings || _panel is not { } panel || _session is not { } session)
+        {
+            return;
+        }
+
+        var policy = settings.Panel.SleepPolicy;
+        bool inhibit = policy is { IsValid: true }
+            ? policy.ShouldHold(panel.IsOfflineByChoice, panel.Registration == RegistrationState.Registered,
+                TimeOnly.FromDateTime(DateTime.Now))
+            : !panel.IsOfflineByChoice;
+        _ = session.SetIdleInhibitedAsync(inhibit);
     }
 
     private void ReportConfirmedUpdate(MaintenanceSettings maintenance)
@@ -742,8 +777,150 @@ public sealed partial class App : Application, IDisposable
             : DtmfSettings.DefaultMacroHeight;
     }
 
+    private void ScheduleIdleCaptureCheck()
+    {
+        if (_idleCaptureTimer is { } timer)
+        {
+            timer.Interval = TimeSpan.FromSeconds(3);
+        }
+    }
+
+    private async void CheckIdleCapture(object? sender, EventArgs args)
+    {
+        if (_idleCaptureTimer is not { } timer || _idleCaptureRunning || _settings is not { } settings
+            || _phone is not { IsCallActive: false } phone || phone.SelfTest.IsRunning)
+        {
+            return;
+        }
+
+        timer.Interval = TimeSpan.FromMinutes(10);
+        string? input = settings.Audio.InputDeviceId;
+        _idleCaptureRunning = true;
+        try
+        {
+            string? problem = await Task.Run(() => PulseCaptureProbe.Check(input));
+            if (ReferenceEquals(_phone, phone) && !phone.IsCallActive && !phone.SelfTest.IsRunning
+                && settings.Audio.InputDeviceId == input)
+            {
+                Log(problem is null ? "проверка в простое: микрофон передаёт кадры" : $"проверка в простое: {problem}");
+                if (_idleCaptureInput != input)
+                {
+                    _idleCaptureInput = input;
+                    _idleCaptureFailures = 0;
+                    _idleCaptureLastAlert = null;
+                }
+
+                if (problem is null)
+                {
+                    _idleCaptureFailures = 0;
+                    _idleCaptureLastAlert = null;
+                    if (_idleCaptureWarning)
+                    {
+                        _idleCaptureWarning = false;
+                        ClientEventLog.Shared.Record(ClientEventLog.Kind.Audio, ClientEventLog.Level.Info,
+                            "Проверка в простое: микрофон снова передаёт кадры");
+                        UpdateIdleCaptureNotice(false);
+                    }
+                }
+                else
+                {
+                    timer.Interval = TimeSpan.FromSeconds(30);
+                    _idleCaptureFailures = Math.Min(2, _idleCaptureFailures + 1);
+                    if (_idleCaptureFailures == 1)
+                    {
+                        await Task.Run(() => PulseUsbAudioRepair.Request(input, Log));
+                    }
+                    else
+                    {
+                        if (!_idleCaptureWarning)
+                        {
+                            _idleCaptureWarning = true;
+                            ClientEventLog.Shared.Record(ClientEventLog.Kind.Audio, ClientEventLog.Level.Warning,
+                                $"Проверка в простое: {problem}");
+                        }
+
+                        long now = Environment.TickCount64;
+                        if (_idleCaptureLastAlert is not long lastAlert || now - lastAlert >= 120_000)
+                        {
+                            _idleCaptureLastAlert = now;
+                            UpdateIdleCaptureNotice(true);
+                            await Task.Run(PlayIdleCaptureAlertAsync);
+                        }
+                    }
+                }
+            }
+        }
+        catch (Exception error)
+        {
+            Log($"проверка микрофона не выполнена: {error.Message}");
+        }
+        finally
+        {
+            _idleCaptureRunning = false;
+        }
+    }
+
+    private const string IdleCaptureWarningKey = "StatusMicStalled";
+
+    private void UpdateIdleCaptureNotice(bool warning)
+    {
+        if (_panel is not { } panel || _panelWindow is not { } window)
+        {
+            return;
+        }
+
+        string notice = Strings.Get(IdleCaptureWarningKey);
+        if (warning)
+        {
+            panel.Notice = notice;
+        }
+        else if (panel.Notice == notice)
+        {
+            panel.Notice = null;
+        }
+
+        if (_incoming?.IsVisible == true || GraphicsSession.Current != GraphicsSessionKind.X11)
+        {
+            return;
+        }
+
+        nuint xid = (nuint)(window.TryGetPlatformHandle()?.Handle ?? 0);
+        if (warning) { WindowAttention.Request(xid); }
+        else { WindowAttention.Cancel(xid); }
+    }
+
+    private static async Task PlayIdleCaptureAlertAsync()
+    {
+        if (PulseDeviceCatalog.BuiltInSpeaker(PulseDeviceCatalog.Snapshot()) is not { } speaker)
+        {
+            return;
+        }
+
+        const int rate = 8000;
+        const int noteSamples = rate / 8;
+        var samples = new short[3 * rate / 5];
+        int[] frequencies = [440, 554, 659];
+        for (int note = 0; note < frequencies.Length; note++)
+        {
+            for (int i = 0; i < noteSamples; i++)
+            {
+                double envelope = Math.Min(1, Math.Min(i, noteSamples - 1 - i) / 80.0);
+                samples[note * rate / 5 + i] = (short)(4000 * envelope * Math.Sin(2 * Math.PI * frequencies[note] * i / rate));
+            }
+        }
+
+        using var output = PulseSignalSounds.Outputs.Open(speaker.Name);
+        output.Play(new RecordingSamples(samples, rate));
+        await Task.Delay(TimeSpan.FromMilliseconds(750)).ConfigureAwait(false);
+    }
+
     private void ResetMachine()
     {
+        if (_session is { } session) { _ = session.SetIdleInhibitedAsync(false); }
+        _sleepPolicyTimer?.Stop();
+        _sleepPolicyTimer = null;
+        _idleCaptureTimer?.Stop();
+        _idleCaptureTimer = null;
         ClientEventLog.Shared.NoteShutdown("сброс машины");
         _settings?.DisableWrites();
         _updates?.Dispose();
@@ -874,6 +1051,10 @@ public sealed partial class App : Application, IDisposable
 
     public void Dispose()
     {
+        _sleepPolicyTimer?.Stop();
+        _sleepPolicyTimer = null;
+        _idleCaptureTimer?.Stop();
+        _idleCaptureTimer = null;
         _appearanceSave.Dispose();
         if (_startupSplash?.IsVisible is true) { _startupSplash.Close(); }
         _runtimeDiagnostics?.Dispose(waitForLog: !_sessionEnding);

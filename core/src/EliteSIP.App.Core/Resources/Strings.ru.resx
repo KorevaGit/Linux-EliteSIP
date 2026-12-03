@@ -171,6 +171,9 @@
   <data name="AudioRelease" xml:space="preserve">
     <value>Отпускать наушники между звонками</value>
   </data>
+  <data name="AudioRejectDuringRecovery" xml:space="preserve">
+    <value>Отвечать «Занято» на входящие во время восстановления звука</value>
+  </data>
   <data name="AudioNoiseSuppression" xml:space="preserve">
     <value>Шумоподавление</value>
   </data>
@@ -1273,6 +1276,9 @@
     <value>Звук пропал</value>
   </data>
   <data name="StatusMicUnavailable" xml:space="preserve"><value>Микрофон недоступен. Собеседника по-прежнему слышно.</value></data>
+  <data name="StatusMicStalled" xml:space="preserve">
+    <value>Микрофон перестал передавать звук. Проверьте подключение.</value>
+  </data>
   <data name="StatusMicSilent" xml:space="preserve">
     <value>Микрофон молчит</value>
   </data>

@@ -1,0 +1,2 @@
+# Keep the USB device behind an audio interface out of runtime autosuspend.
+ACTION=="add|change", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="01", TEST=="../power/control", ATTR{../power/control}="on"

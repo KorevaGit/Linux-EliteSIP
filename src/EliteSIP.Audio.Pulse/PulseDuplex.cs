@@ -64,8 +64,8 @@ internal sealed unsafe class PulseDuplex : IDisposable
     private static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(3);
 
     private readonly PulseConnection _connection;
-    private readonly MonoRender _render;
-    private readonly Action<string> _failed;
+    private MonoRender _render;
+    private Action<string> _failed;
     private readonly bool[] _voiced;
     private readonly int _outputChannels;
     private GCHandle _self;
@@ -117,6 +117,10 @@ internal sealed unsafe class PulseDuplex : IDisposable
     internal int OutputChannels => _outputChannels;
 
     /// <summary>Дыр в захвате (сервер сообщил о пропаже без данных).</summary>
+    private long _captureFragments;
+
+    internal long CaptureFragments => Interlocked.Read(ref _captureFragments);
+
     internal int Holes => Volatile.Read(ref _holes);
 
     /// <summary>Недоборов вывода по серверу.</summary>
@@ -138,7 +142,8 @@ internal sealed unsafe class PulseDuplex : IDisposable
         PulseDevice? input,
         PulseDevice output,
         MonoRender render,
-        Action<string> failed)
+        Action<string> failed,
+        long? deadline = null)
     {
         var duplex = new PulseDuplex(connection, render, failed, output.ChannelPositions);
         duplex._self = GCHandle.Alloc(duplex);
@@ -153,7 +158,7 @@ internal sealed unsafe class PulseDuplex : IDisposable
                 duplex._playback = duplex.Connect(output.Name, record: false, output.ChannelPositions);
             }
 
-            duplex.WaitReady();
+            duplex.WaitReady(deadline);
 
             using (connection.Lock())
             {
@@ -173,6 +178,54 @@ internal sealed unsafe class PulseDuplex : IDisposable
         {
             duplex.Dispose();
             throw;
+        }
+    }
+
+    internal static PulseDuplex OpenCapture(PulseConnection connection, PulseDevice input, long? deadline = null)
+    {
+        var stream = new PulseDuplex(connection, static samples => samples.Clear(), static _ => { }, []);
+        stream._self = GCHandle.Alloc(stream);
+        try
+        {
+            using (connection.Lock())
+            {
+                stream._capture = stream.Connect(input.Name, record: true, positions: []);
+            }
+
+            stream.WaitReady(deadline);
+            return stream;
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
+    internal bool IsDuplexReady
+    {
+        get
+        {
+            using (_connection.Lock())
+            {
+                return _capture != 0 && _playback != 0
+                    && LibPulse.StreamGetState(_capture) == LibPulse.StreamReady
+                    && LibPulse.StreamGetState(_playback) == LibPulse.StreamReady;
+            }
+        }
+    }
+
+    internal void AdoptCallbacks(MonoRender render, Action<string> failed)
+    {
+        using (_connection.Lock())
+        {
+            lock (_queueLock)
+            {
+                _queueCount = 0;
+            }
+
+            _render = render;
+            _failed = failed;
         }
     }
 
@@ -264,9 +317,9 @@ internal sealed unsafe class PulseDuplex : IDisposable
     /// навсегда, — это зависший отбой. Это сборка, не звуковой контур; пауза
     /// в пару миллисекунд здесь законна.
     /// </summary>
-    private void WaitReady()
+    private void WaitReady(long? deadline = null)
     {
-        var since = Stopwatch.StartNew();
+        long expires = deadline ?? Environment.TickCount64 + (long)ReadyTimeout.TotalMilliseconds;
         while (true)
         {
             int capture;
@@ -274,7 +327,7 @@ internal sealed unsafe class PulseDuplex : IDisposable
             using (_connection.Lock())
             {
                 capture = _capture == 0 ? LibPulse.StreamReady : LibPulse.StreamGetState(_capture);
-                playback = LibPulse.StreamGetState(_playback);
+                playback = _playback == 0 ? LibPulse.StreamReady : LibPulse.StreamGetState(_playback);
                 if (capture == LibPulse.StreamReady && playback == LibPulse.StreamReady)
                 {
                     _ready = true;
@@ -296,10 +349,10 @@ internal sealed unsafe class PulseDuplex : IDisposable
                     transient: true);
             }
 
-            if (since.Elapsed > ReadyTimeout)
+            if (Environment.TickCount64 >= expires)
             {
                 throw new PulseFailure(
-                    $"потоки не встали за {ReadyTimeout.TotalSeconds:0} с", transient: true);
+                    "истекло время открытия аудиопотоков", transient: true);
             }
 
             Thread.Sleep(2);
@@ -434,6 +487,10 @@ internal sealed unsafe class PulseDuplex : IDisposable
                 else
                 {
                     new ReadOnlySpan<float>(data, take).CopyTo(target);
+                    if (count > 0)
+                    {
+                        Interlocked.Increment(ref _captureFragments);
+                    }
                 }
 
                 _queueCount += take;

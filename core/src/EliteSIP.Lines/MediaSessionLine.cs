@@ -30,7 +30,20 @@ public sealed class MediaSessionLine(MediaSession session, SessionDescription lo
 
     public void SuspendAudio() => _session.SuspendAudio();
 
-    public void ResumeAudio() => _session.ResumeAudio();
+    public Action<VoiceAudioException>? OnInitialAudioFailure { get; set; }
+
+    public void ResumeAudio()
+    {
+        try
+        {
+            _session.ResumeAudio();
+            OnInitialAudioFailure = null;
+        }
+        catch (VoiceAudioException failure) when (OnInitialAudioFailure is { } report)
+        {
+            report(failure);
+        }
+    }
 
     public void SetMicrophoneMuted(bool muted) => _session.IsMicrophoneMuted = muted;
 

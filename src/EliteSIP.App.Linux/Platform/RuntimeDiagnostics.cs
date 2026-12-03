@@ -20,6 +20,7 @@ internal sealed class RuntimeDiagnostics : IDisposable
     private readonly Func<(string? Input, string? Output)> _selection;
     private readonly Task _worker;
     private long _lastAudioResponse = System.Diagnostics.Stopwatch.GetTimestamp();
+    private int _hasAudioSnapshot;
     private string _audioStatus = "Снимок аудиоустройств ещё не получен.";
 
     internal RuntimeDiagnostics(Action<string> log, Func<(string? Input, string? Output)> selection)
@@ -48,6 +49,8 @@ internal sealed class RuntimeDiagnostics : IDisposable
         return $"Журнал диагностики: запись подтверждена={flushed}; {_persistent.DiagnosticSummary()}";
     }
 
+    internal Action? CaptureRouteChanged { get; set; }
+
     internal void RecordLocal(string message) => Record(message, audio: null);
 
     internal string AudioStatus() => Volatile.Read(ref _audioStatus);
@@ -55,7 +58,7 @@ internal sealed class RuntimeDiagnostics : IDisposable
     private async Task WatchNetworkAsync(CancellationToken token)
     {
         Dictionary<string, string>? network = null;
-        bool awaitingAudio = false;
+        (bool Failed, long At)? catalogHealth = null;
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
         try
         {
@@ -82,11 +85,12 @@ internal sealed class RuntimeDiagnostics : IDisposable
 
                 bool stalled = System.Diagnostics.Stopwatch.GetElapsedTime(Interlocked.Read(ref _lastAudioResponse))
                     >= TimeSpan.FromSeconds(12);
-                if (stalled != awaitingAudio)
+                bool sampled = Volatile.Read(ref _hasAudioSnapshot) != 0;
+                if ((sampled || stalled) && ShouldReport(ref catalogHealth, stalled))
                 {
-                    awaitingAudio = stalled;
-                    Record(stalled ? "Звук: снимок аудиоустройств не обновлялся 12 секунд"
-                        : "Звук: получение снимков аудиоустройств восстановилось", audio: true, warning: stalled);
+                    ReportAudioHealth(ClientEventLog.Kind.AudioCatalog, stalled,
+                        stalled ? "Звук: снимок аудиоустройств не обновлялся 12 секунд"
+                            : "Звук: каталог аудиоустройств отвечает");
                 }
             }
             while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false));
@@ -98,12 +102,18 @@ internal sealed class RuntimeDiagnostics : IDisposable
     {
         PulseSnapshot? audio = null;
         (string? Input, string? Output)? selection = null;
+        (bool Failed, long At)? captureHealth = null, playbackHealth = null;
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
         try
         {
             do
             {
                 var snapshot = PulseDeviceCatalog.Snapshot();
+                if (ReferenceEquals(snapshot, PulseSnapshot.Empty))
+                {
+                    continue;
+                }
+
                 string inputs = string.Join("; ", snapshot.UsableInputs.Select(Model));
                 string outputs = string.Join("; ", snapshot.Sinks.Select(Model));
                 Volatile.Write(ref _audioStatus, LogRedaction.Redact(
@@ -112,13 +122,20 @@ internal sealed class RuntimeDiagnostics : IDisposable
                     + $"{Environment.NewLine}Выход по умолчанию: {Model(snapshot.Default(AudioDeviceDirection.Render))}"));
                 Interlocked.Exchange(ref _lastAudioResponse, System.Diagnostics.Stopwatch.GetTimestamp());
 
+                Volatile.Write(ref _hasAudioSnapshot, 1);
                 var selected = _selection();
+                ReportRole(snapshot, selected.Input, AudioDeviceDirection.Capture, ref captureHealth);
+                ReportRole(snapshot, selected.Output, AudioDeviceDirection.Render, ref playbackHealth);
                 if (audio is not null)
                 {
                     ReportAudioChanges(audio, snapshot);
                     if (selection is { } previous)
                     {
                         ReportSelection(previous.Input, selected.Input, AudioDeviceDirection.Capture, audio, snapshot);
+                        if (!string.Equals(previous.Input, selected.Input, StringComparison.Ordinal))
+                        {
+                            CaptureRouteChanged?.Invoke();
+                        }
                         ReportSelection(previous.Output, selected.Output, AudioDeviceDirection.Render, audio, snapshot);
                     }
                 }
@@ -167,6 +184,12 @@ internal sealed class RuntimeDiagnostics : IDisposable
             {
                 continue;
             }
+            if (direction == AudioDeviceDirection.Capture && change.Kind is
+                AudioDeviceChangeKind.DeviceAdded or AudioDeviceChangeKind.DeviceRemoved or AudioDeviceChangeKind.DefaultChanged)
+            {
+                CaptureRouteChanged?.Invoke();
+            }
+
             string label = AudioLabel(direction);
             string message = change.Kind switch
             {
@@ -181,6 +204,41 @@ internal sealed class RuntimeDiagnostics : IDisposable
             Record(message, audio: true, warning: change.Kind == AudioDeviceChangeKind.DeviceRemoved
                 || change.Availability == AudioDeviceAvailability.Unplugged);
         }
+    }
+
+    private void ReportRole(PulseSnapshot snapshot, string? selected, AudioDeviceDirection direction, ref (bool Failed, long At)? previous)
+    {
+        var device = string.IsNullOrEmpty(selected) ? snapshot.Default(direction) : snapshot.Find(selected, direction);
+        bool failed = device is null || device.PortUnplugged
+            || (direction == AudioDeviceDirection.Capture && !snapshot.UsableInputs.Contains(device));
+        if (!ShouldReport(ref previous, failed))
+        {
+            return;
+        }
+
+        var kind = direction == AudioDeviceDirection.Capture
+            ? ClientEventLog.Kind.AudioCapture : ClientEventLog.Kind.AudioPlayback;
+        string role = AudioLabel(direction);
+        ReportAudioHealth(kind, failed, failed ? $"Звук: {role} недоступен" : $"Звук: {role} доступен");
+    }
+
+    private static bool ShouldReport(ref (bool Failed, long At)? previous, bool failed)
+    {
+        if (previous is { } last && last.Failed == failed
+            && (!failed || System.Diagnostics.Stopwatch.GetElapsedTime(last.At) < TimeSpan.FromMinutes(30)))
+        {
+            return false;
+        }
+
+        previous = (failed, System.Diagnostics.Stopwatch.GetTimestamp());
+        return true;
+    }
+
+    private void ReportAudioHealth(ClientEventLog.Kind kind, bool failed, string message)
+    {
+        RecordLocal(message);
+        _log(message);
+        ClientEventLog.Shared.Record(kind, failed ? ClientEventLog.Level.Warning : ClientEventLog.Level.Info, message);
     }
 
     private void ReportSelection(string? beforeId, string? afterId, AudioDeviceDirection direction,

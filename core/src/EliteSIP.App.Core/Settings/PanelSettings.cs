@@ -29,6 +29,9 @@ public enum PanelMode
 /// <summary>Что машина знает о панели: чем она для неё опознаётся и чем ходит.</summary>
 public sealed class PanelSettings : Observable
 {
+    public EliteSIP.PanelLink.SleepPolicy? SleepPolicy { get; set; }
+    public bool AutoHoldOnAudioFailure { get; set; }
+
     [JsonIgnore]
     public bool? ChannelAvailable { get; set; }
 

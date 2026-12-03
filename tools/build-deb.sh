@@ -140,6 +140,10 @@ echo "== раскладка"
 install -D -m 0644 "$root/packaging/applications/elitesip.desktop" "$stage/usr/share/applications/elitesip.desktop"
 install -D -m 0644 "$root/packaging/autostart/elitesip.desktop" "$stage/etc/xdg/autostart/elitesip.desktop"
 install -D -m 0644 "$root/packaging/systemd/elitesip.service" "$stage/usr/lib/systemd/user/elitesip.service"
+install -D -m 0644 "$root/packaging/udev/61-elitesip-usb-audio-power.rules" "$stage/usr/lib/udev/rules.d/61-elitesip-usb-audio-power.rules"
+install -D -m 0755 "$root/packaging/libexec/elitesip-rebind-usb-audio" "$stage/usr/libexec/elitesip-rebind-usb-audio"
+install -D -m 0644 "$root/packaging/systemd/elitesip-rebind-usb-audio@.service" "$stage/usr/lib/systemd/system/elitesip-rebind-usb-audio@.service"
+install -D -m 0644 "$root/packaging/polkit/60-elitesip-usb-audio.rules" "$stage/usr/share/polkit-1/rules.d/60-elitesip-usb-audio.rules"
 for unit in elitesip-updater.service elitesip-updater.timer elitesip-updater.path; do
     install -D -m 0644 "$root/packaging/systemd/$unit" "$stage/usr/lib/systemd/system/$unit"
 done

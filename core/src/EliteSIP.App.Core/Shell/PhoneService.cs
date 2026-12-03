@@ -219,6 +219,10 @@ public sealed class PhoneService : IDisposable
     internal Action<string>? RecordSupportDiagnostic { get; set; }
     internal Action<bool, ReadOnlyMemory<byte>>? RecordSipTrace { get; set; }
 
+    private MediaSession? _meterOwner;
+    private long _meterSampledAt;
+    private AudioLevels? _meterLevels;
+
     /// <summary>
     /// Уровни разговора для шкал. <c>null</c> — тракт свободен.
     /// </summary>
@@ -230,13 +234,26 @@ public sealed class PhoneService : IDisposable
     /// </remarks>
     public AudioLevels? TakeCallLevels()
     {
-        if (_bus?.TakeLevels() is not AudioLevels levels)
+        var owner = _sessions.Values.FirstOrDefault(session => session.OwnsAudio);
+        if (owner is null)
         {
+            _meterOwner = null;
+            _meterLevels = null;
             return null;
         }
 
-        var owner = _sessions.Values.FirstOrDefault(session => session.OwnsAudio);
-        return owner is null || owner.IsMicrophoneMuted ? levels with { Voice = 0 } : levels;
+        // Панель и настройки читают одну выборку: TakeLevels сбрасывает пики.
+        long now = Environment.TickCount64;
+        if (!ReferenceEquals(owner, _meterOwner) || now - _meterSampledAt >= 75)
+        {
+            _meterOwner = owner;
+            _meterSampledAt = now;
+            _meterLevels = _bus?.TakeLevels();
+        }
+
+        return (owner.IsMicrophoneMuted || owner.IsHeld) && _meterLevels is { } levels
+            ? levels with { Voice = 0 }
+            : _meterLevels;
     }
 
     /// <summary>Снимает проверку ради звонка. Возвращается, когда устройство отпущено.</summary>
@@ -692,6 +709,14 @@ public sealed class PhoneService : IDisposable
     /// </remarks>
     private void Offer(SipIncomingCall call)
     {
+        if (_agent is { } agent && IsCallActive && ShouldRejectDuringAudioRecovery(
+            _settings.Audio.RejectIncomingDuringAudioRecovery, _audioRecoveryStartedAt, Environment.TickCount64))
+        {
+            _ = agent.RejectIncomingCallAsync(call.CallId, status: 486);
+            _log($"входящий от {call.DisplayNumber}: 486, пока восстанавливается звук");
+            return;
+        }
+
         _incoming.DismissNotice();
         if (_agent is null || _bus is null || _lines is null || _incoming.IsVisible)
         {
@@ -727,12 +752,9 @@ public sealed class PhoneService : IDisposable
         // и запись истории остаются живыми, а повторный отбой уже бесполезен.
         _ = Task.Run(() => FollowIncomingAsync(call));
 
-        // Фильтр и автоперевод — только для прямых вызовов: в раздаче номер
-        // принадлежит сотруднику, переведшему лид, а звонок по сделке набрала
-        // сама АТС для этого менеджера. Общий фильтр — раньше личного
-        // автоперевода: блокировку спама личное правило обходить не вправе.
+        // Общий фильтр идёт раньше автоперевода. Подпись линии АТС не отключает фильтр.
         var silent = false;
-        if (subject.Kind is IncomingCallKind.Caller)
+        if (subject.CanFilter(call.RequestsAutoAnswer))
         {
             if (_settings.CallFilter.IsActiveFor(_settings.Panel.PresetID)
                 && CallRules.Filter(_settings.CallFilter.ToRules(), call.CallerNumber, DateTimeOffset.Now) is { } rule)
@@ -830,8 +852,8 @@ public sealed class PhoneService : IDisposable
     private int? Screen(SipInboundScreening offer)
     {
         if (_screen is not { } screen
-            || IncomingCallSubject.Classify(offer.CallerNumber, offer.CallerName, offer.RequestsAutoAnswer, screen.OwnNumber, false).Kind
-                is not IncomingCallKind.Caller)
+            || !IncomingCallSubject.Classify(offer.CallerNumber, offer.CallerName, offer.RequestsAutoAnswer, screen.OwnNumber, false)
+                .CanFilter(offer.RequestsAutoAnswer))
         {
             return null;
         }
@@ -985,11 +1007,11 @@ public sealed class PhoneService : IDisposable
             lifetime.ThrowIfCancellationRequested();
             var session = OpenSession(call.CallId, negotiated, reservation);
 
-            await session.StartAsync(lifetime).ConfigureAwait(true);
+            await session.StartListeningAsync(claimAudio: false, lifetime).ConfigureAwait(true);
             await Task.Run(async () =>
             {
                 lifetime.ThrowIfCancellationRequested();
-                await lines.AttachAsync(call.CallId, new MediaSessionLine(session, answer), call.DisplayNumber)
+                await AttachAnsweredAudioAsync(lines, call.CallId, session, answer, call.DisplayNumber, lifetime)
                     .ConfigureAwait(false);
                 if (lifetime.IsCancellationRequested)
                 {
@@ -1145,6 +1167,17 @@ public sealed class PhoneService : IDisposable
         if (_lines?.ActiveCallId is not string callId)
         {
             return;
+        }
+
+        if (_audioRecoveryHold is { } recovery && recovery.CallId == callId)
+        {
+            if (recovery.Pending)
+            {
+                return;
+            }
+
+            // Дальше удержанием распоряжается оператор.
+            _audioRecoveryHold = null;
         }
 
         try
@@ -1548,6 +1581,61 @@ public sealed class PhoneService : IDisposable
         });
     }
 
+    private async Task AttachAnsweredAudioAsync(LineController lines, string callId, MediaSession session,
+        SessionDescription local, string number, CancellationToken lifetime)
+    {
+        var media = new MediaSessionLine(session, local)
+        {
+            OnInitialAudioFailure = failure => _log($"звук звонка {callId}: {failure.Message}"),
+        };
+        bool attached = await lines.AttachAsync(callId, media, number).ConfigureAwait(false);
+        if (attached && !session.OwnsAudio && !lifetime.IsCancellationRequested)
+        {
+            _ = RecoverAnsweredAudioAsync(lines, callId, session, lifetime);
+        }
+    }
+
+    private async Task RecoverAnsweredAudioAsync(LineController lines, string callId, MediaSession session,
+        CancellationToken lifetime)
+    {
+        const string reason = "восстановление звука принятого звонка";
+        try
+        {
+            for (int attempt = 1; !session.OwnsAudio; attempt++)
+            {
+                await _ui.InvokeAsync(() =>
+                {
+                    if (!lifetime.IsCancellationRequested && lines.ActiveCallId == callId)
+                    {
+                        var restarting = new VoiceAudioEvent.Restarting(reason, attempt);
+                        ShowAudioStatus(restarting);
+                        HandleAudioRecoveryHold(callId, restarting);
+                    }
+                }).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(3), lifetime).ConfigureAwait(false);
+                if (await Task.Run(() => lines.TryRecoverActiveAudio(callId), lifetime).ConfigureAwait(false))
+                {
+                    break;
+                }
+            }
+
+            await _ui.InvokeAsync(() =>
+            {
+                if (!lifetime.IsCancellationRequested)
+                {
+                    var restarted = new VoiceAudioEvent.Restarted(reason);
+                    ShowAudioStatus(restarted);
+                    HandleAudioRecoveryHold(callId, restarted);
+                }
+            }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception error) when (error is ObjectDisposedException or InvalidOperationException or VoiceAudioException)
+        {
+            _log($"восстановление звука звонка {callId}: {error.Message}");
+        }
+    }
+
     /// <summary>Поднимает медиа по ответу сервера и заводит линию.</summary>
     private async Task<MediaSession?> OpenMediaAsync(
         SipCallEvent.Answered response,
@@ -1566,9 +1654,9 @@ public sealed class PhoneService : IDisposable
 
             var session = OpenSession(callId, negotiated, reservation);
 
-            await session.StartAsync(lifetime).ConfigureAwait(false);
+            await session.StartListeningAsync(claimAudio: false, lifetime).ConfigureAwait(false);
             lifetime.ThrowIfCancellationRequested();
-            await lines.AttachAsync(callId, new MediaSessionLine(session, offer), number).ConfigureAwait(false);
+            await AttachAnsweredAudioAsync(lines, callId, session, offer, number, lifetime).ConfigureAwait(false);
             lifetime.ThrowIfCancellationRequested();
 
             // Станция может ответить сразу на удержании (a=sendonly): тогда
@@ -1726,7 +1814,7 @@ public sealed class PhoneService : IDisposable
             }
 
             lifetime.ThrowIfCancellationRequested();
-            await lines.AttachAsync(callId, new MediaSessionLine(early, offer), number).ConfigureAwait(false);
+            await AttachAnsweredAudioAsync(lines, callId, early, offer, number, lifetime).ConfigureAwait(false);
             lifetime.ThrowIfCancellationRequested();
 
             if (negotiated is not null)
@@ -1858,7 +1946,11 @@ public sealed class PhoneService : IDisposable
             {
                 _log($"звук: {value}");
                 RecordSupportDiagnostic?.Invoke($"Аудиотракт: {value}");
-                ShowAudioStatus(value);
+                OnUi(() =>
+                {
+                    ShowAudioStatus(value);
+                    HandleAudioRecoveryHold(callId, value);
+                });
             },
         };
 
@@ -2387,16 +2479,109 @@ public sealed class PhoneService : IDisposable
         _panel.Activity = new PanelActivity(Strings.Get(top.Key), top.Glyph, top.IsWarning);
     }
 
+    private sealed class AudioRecoveryHold(string callId)
+    {
+        internal string CallId { get; } = callId;
+        internal bool Pending { get; set; }
+        internal bool Recovered { get; set; }
+    }
+
+    private AudioRecoveryHold? _audioRecoveryHold;
+
+    private void HandleAudioRecoveryHold(string callId, VoiceAudioEvent value)
+    {
+        if (_audioRecoveryHold is { } current && current.CallId == callId)
+        {
+            if (value is VoiceAudioEvent.Restarted or VoiceAudioEvent.InputResumed)
+            {
+                current.Recovered = true;
+                TryResumeAudioRecoveryHold();
+            }
+            else if (value is VoiceAudioEvent.Restarting)
+            {
+                current.Recovered = false;
+            }
+
+            return;
+        }
+
+        if (value is not VoiceAudioEvent.Restarting || !_settings.Panel.AutoHoldOnAudioFailure
+            || _audioRecoveryHold is not null || _lines is not { } lines
+            || !_records.TryGetValue(callId, out var record) || record.AnsweredAt is null
+            || !lines.Lines.Any(line => line.CallId == callId && line.IsAudible))
+        {
+            return;
+        }
+
+        var recovery = new AudioRecoveryHold(callId);
+        _audioRecoveryHold = recovery;
+        _ = ChangeAudioRecoveryHoldAsync(lines, recovery, held: true);
+    }
+
+    private void TryResumeAudioRecoveryHold()
+    {
+        if (_audioRecoveryHold is not { } recovery || _lines is not { } lines)
+        {
+            return;
+        }
+
+        if (!lines.Lines.Any(line => line.CallId == recovery.CallId && line.IsHeldByOperator))
+        {
+            if (!recovery.Pending)
+            {
+                _audioRecoveryHold = null;
+            }
+
+            return;
+        }
+
+        if (recovery.Recovered && !recovery.Pending)
+        {
+            _ = ChangeAudioRecoveryHoldAsync(lines, recovery, held: false);
+        }
+    }
+
+    private async Task ChangeAudioRecoveryHoldAsync(LineController lines, AudioRecoveryHold recovery, bool held)
+    {
+        recovery.Pending = true;
+        bool confirmed = false;
+        try
+        {
+            confirmed = await lines.HoldAsync(recovery.CallId, held).ConfigureAwait(true);
+        }
+        catch (Exception error)
+        {
+            _log($"удержание при восстановлении звука: {error.Message}");
+        }
+        finally
+        {
+            recovery.Pending = false;
+            if (ReferenceEquals(_audioRecoveryHold, recovery) && confirmed != held)
+            {
+                _audioRecoveryHold = null;
+            }
+
+            SyncLines();
+        }
+    }
+
+    private long? _audioRecoveryStartedAt;
+
+    internal static bool ShouldRejectDuringAudioRecovery(bool enabled, long? startedAt, long now)
+        => enabled && startedAt is long start && now - start is >= 0 and < 12_000;
+
     /// <summary>События тракта — в статусы.</summary>
     private void ShowAudioStatus(VoiceAudioEvent value)
     {
         switch (value)
         {
             case VoiceAudioEvent.Restarting:
+                _audioRecoveryStartedAt ??= Environment.TickCount64;
                 ShowStatus(StatusSlot.Audio, "StatusAudioRestarting", "speaker.wave.2");
                 break;
 
             case VoiceAudioEvent.Restarted:
+                _audioRecoveryStartedAt = null;
                 // Новый тракт — заново неизвестно, молчит ли микрофон: его
                 // проверка идёт на каждом подъёме и скажет сама.
                 ClearStatus(StatusSlot.Audio);
@@ -2404,11 +2589,24 @@ public sealed class PhoneService : IDisposable
                 break;
 
             case VoiceAudioEvent.Broken:
+                _audioRecoveryStartedAt = null;
                 ShowStatus(StatusSlot.Audio, "StatusAudioLost", "speaker.slash", isWarning: true);
                 break;
 
             case VoiceAudioEvent.InputUnavailable:
                 ShowStatus(StatusSlot.Microphone, "StatusMicUnavailable", "mic.slash.fill", isWarning: true);
+                break;
+
+            case VoiceAudioEvent.InputStalled:
+                ClientEventLog.Shared.Record(ClientEventLog.Kind.Audio, ClientEventLog.Level.Warning,
+                    "Микрофон не передаёт кадры");
+                ShowStatus(StatusSlot.Microphone, "StatusMicStalled", "mic.slash.fill", isWarning: true);
+                break;
+
+            case VoiceAudioEvent.InputResumed:
+                ClientEventLog.Shared.Record(ClientEventLog.Kind.Audio, ClientEventLog.Level.Info,
+                    "Микрофон снова передаёт кадры");
+                ClearStatus(StatusSlot.Microphone);
                 break;
 
             case VoiceAudioEvent.InputSilent:
@@ -2420,6 +2618,12 @@ public sealed class PhoneService : IDisposable
     /// <summary>Такт статусов: регистрация, поток собеседника, качество связи.</summary>
     private void MonitorTick()
     {
+        TryResumeAudioRecoveryHold();
+        if (!IsCallActive)
+        {
+            _audioRecoveryStartedAt = null;
+        }
+
         if (_registeringSince is { } since
             && _wasRegistered
             && DateTimeOffset.Now - since >= RegistrationPatience)

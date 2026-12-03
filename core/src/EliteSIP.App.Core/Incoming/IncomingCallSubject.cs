@@ -142,6 +142,9 @@ public sealed record IncomingCallSubject
     /// <summary>Прячет ли этот вызов номер собеседника целиком.</summary>
     public bool HidesNumber => Kind is IncomingCallKind.SelfCall;
 
+    // A display name can be the PBX line label. Explicit distributions and deal calls bypass filtering.
+    public bool CanFilter(bool requestsAutoAnswer) => !requestsAutoAnswer && Kind is not IncomingCallKind.SelfCall;
+
     /// <summary>Разбирает вызов по тому, что пришло в INVITE.</summary>
     ///
     /// <remarks>

@@ -80,6 +80,10 @@
                     <TextBlock Text="·" FontSize="12" Margin="5,0" Foreground="{DynamicResource TextTertiaryBrush}"/>
                   </StackPanel>
                   <TextBlock Grid.Column="1" Name="CallStatusLabel" Text="{Binding CallStatus}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource StatusConnectingBrush}"/>
+                  <theme:LevelMeter Grid.Column="2" Name="CallMicrophoneMeter" Width="44" Height="6" Margin="6,0"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center" IsVisible="{Binding CanControlMedia}"
+                                    ActiveBrush="{DynamicResource SettingsGreenBrush}" TrackBrush="{DynamicResource SettingsTrackBrush}"
+                                    ToolTip.Tip="{res:Loc SettingsSignalLevel}" AutomationProperties.Name="{res:Loc SettingsSignalLevel}"/>
                   <TextBlock Grid.Column="3" Name="CallDuration" Text="{Binding ActiveLine.Duration}" FontSize="19" FontWeight="Bold" LetterSpacing="1.5" VerticalAlignment="Bottom" IsVisible="{Binding !IsOutgoingPending}"/>
                 </Grid>
               </Grid>

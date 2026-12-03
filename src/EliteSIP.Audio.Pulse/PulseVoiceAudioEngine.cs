@@ -103,13 +103,20 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
     private PulseConnection? _connection;
     private PulseDuplex? _duplex;
     private PulseDevice? _input;
-    private int _renderedWithoutCapture;
+    private int _renderedSinceTick;
     private PulseDevice? _output;
     private CancellationTokenSource? _stop;
     private Thread? _captureThread;
     private Thread? _feedThread;
     private PulseDeviceWatch? _watch;
     private RestartSupervisor? _supervisor;
+    private readonly CaptureRestartThrottle _captureRestartThrottle = new();
+    private sealed record FallbackRoute(string Input, string Output, string HeadsetInput, string HeadsetOutput);
+    private FallbackRoute? _fallbackRoute;
+    private int _captureWarningActive;
+    private const string HeadsetReturnReason = "гарнитура снова передаёт кадры";
+    private const string CaptureStalledReason = "микрофон перестал передавать кадры";
+
 
     private VoiceProcessor? _processor;
     private Resampler? _processingToCodec;
@@ -308,21 +315,24 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
                 return;
             }
 
+            _fallbackRoute = null;
+            Volatile.Write(ref _captureWarningActive, 0);
             Volatile.Write(ref _stopRequested, false);
             Interlocked.Exchange(ref _brokenReported, 0);
 
+            long deadline = Environment.TickCount64 + 7000;
             for (int attempt = 1; ; attempt++)
             {
                 try
                 {
-                    Build();
+                    Build(deadline);
                     break;
                 }
                 catch (Exception e) when (IsBuildFailure(e))
                 {
                     Teardown();
 
-                    if (attempt >= StartAttempts || !IsTransient(e))
+                    if (attempt >= StartAttempts || !IsTransient(e) || deadline - Environment.TickCount64 <= StartRetryDelay.TotalMilliseconds)
                     {
                         throw e as VoiceAudioException ?? new VoiceAudioException("тракт не поднялся: " + e.Message, e);
                     }
@@ -396,7 +406,9 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
     }
 
     /// <inheritdoc/>
-    public void Restart(string reason)
+    public void Restart(string reason) => Restart(reason, null, null);
+
+    private void Restart(string reason, FallbackRoute? returningFrom, PulseCaptureProbe.PreparedRoute? prepared)
     {
         AudioRestartPolicy policy;
         lock (_control)
@@ -406,6 +418,16 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
             if (!_running)
             {
                 return;
+            }
+
+            if (returningFrom is not null)
+            {
+                if (!ReferenceEquals(_fallbackRoute, returningFrom) || Volatile.Read(ref _stopRequested) || prepared?.IsReady != true)
+                {
+                    return;
+                }
+
+                _fallbackRoute = null;
             }
 
             policy = _configuration.RestartSettings.CreatePolicy();
@@ -434,7 +456,12 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
 
                 try
                 {
-                    Build();
+                    Build(prepared: prepared);
+                    if (returningFrom is { } route
+                        && (_input?.Name != route.HeadsetInput || _output?.Name != route.HeadsetOutput))
+                    {
+                        throw new VoiceAudioException("маршрут гарнитуры недоступен");
+                    }
 
                     if (Volatile.Read(ref _stopRequested))
                     {
@@ -451,6 +478,16 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
                 catch (Exception e) when (IsBuildFailure(e))
                 {
                     Teardown();
+
+                    if (returningFrom is not null)
+                    {
+                        _fallbackRoute = returningFrom;
+                        returningFrom = null;
+                        prepared = null;
+                        reason = "возвращаем запасной звук";
+                        Diagnostic($"{reason}: {e.Message}");
+                        continue;
+                    }
 
                     RestartDecision decision = policy.RecordFailure(since.Elapsed);
                     if (decision.Action == RestartAction.GiveUp)
@@ -502,6 +539,16 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
     {
         SilentInputs.Clear();
 
+        if (Volatile.Read(ref _fallbackRoute) is { } fallback
+            && change.Direction == AudioDeviceDirection.Capture && change.DeviceId == fallback.HeadsetInput
+            && (change.Kind == AudioDeviceChangeKind.DeviceAdded || change.Availability == AudioDeviceAvailability.Active))
+        {
+            _supervisor?.Notify(HeadsetReturnReason,
+                () => !Volatile.Read(ref _stopRequested)
+                    && ReferenceEquals(fallback, Volatile.Read(ref _fallbackRoute)), "headset-return");
+            return;
+        }
+
         var binding = Volatile.Read(ref _binding);
         if (!NeedsRouteRebuild(change, binding)) { return; }
         var key = change.Kind == AudioDeviceChangeKind.DefaultChanged ? $"default:{change.Direction}" : null;
@@ -534,7 +581,55 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
     }
 
     private void RunSupervisedRestart(string reason) => AudioWorkerBoundary.Run(
-        () => Restart(reason), error => HandleWorkerFailure("пересборка", error));
+        () =>
+        {
+            if (reason == HeadsetReturnReason)
+            {
+                if (Volatile.Read(ref _fallbackRoute) is { } route)
+                {
+                    using var prepared = PulseCaptureProbe.PrepareRoute(route.HeadsetInput, route.HeadsetOutput);
+                    if (prepared is not null)
+                    {
+                        Restart(reason, route, prepared);
+                    }
+                }
+
+                return;
+            }
+
+            if (reason == CaptureStalledReason)
+            {
+                TrySelectFallback();
+            }
+
+            Restart(reason);
+        }, error => HandleWorkerFailure("пересборка", error));
+
+    private void TrySelectFallback()
+    {
+        if (_input is not { Transport: AudioTransport.Usb } input || _output is not { } output || _fallbackRoute is not null)
+        {
+            return;
+        }
+
+        var snapshot = PulseDeviceCatalog.Snapshot();
+        var builtIn = snapshot.UsableInputs.FirstOrDefault(device => device.Transport == AudioTransport.BuiltIn);
+        var speakers = PulseDeviceCatalog.BuiltInSpeaker(snapshot);
+        if (builtIn is null || speakers is null || PulseCaptureProbe.Check(builtIn.Name, speakers.Name) is not null)
+        {
+            return;
+        }
+
+        lock (_control)
+        {
+            if (!_running || Volatile.Read(ref _stopRequested) || !ReferenceEquals(_input, input))
+            {
+                return;
+            }
+
+            Volatile.Write(ref _fallbackRoute, new FallbackRoute(builtIn.Name, speakers.Name, input.Name, output.Name));
+        }
+    }
 
     internal void AcknowledgeRouteBuild()
     {
@@ -676,30 +771,56 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
 
     // MARK: - Сборка и разбор
 
-    private void Build()
+    private void Build(long? deadline = null, PulseCaptureProbe.PreparedRoute? prepared = null)
     {
         if (_retiringWorkers) { throw new VoiceAudioException("предыдущий аудиопоток ещё завершается"); }
         if (BuildOverride is not null) { BuildOverride(); AcknowledgeRouteBuild(); return; }
-        _connection = PulseConnection.Connect("EliteSIP", out string? failure)
-            ?? throw new PulseFailure("сервер звука недоступен: " + failure, transient: true);
-
-        PulseSnapshot snapshot;
-        try
+        long expires = deadline ?? Environment.TickCount64 + 7000;
+        if (prepared is not null)
         {
-            snapshot = PulseIntrospection.Snapshot(_connection);
+            (_connection, _duplex, _input, _output) = prepared.Take();
+            _inputIsVirtual = _inputIsSubstitute = false;
+            _inputOverrideFor = null;
         }
-        catch (InvalidOperationException e)
+        else
         {
-            throw new PulseFailure(e.Message, transient: true);
-        }
+            _connection = PulseConnection.Connect("EliteSIP", out string? failure, expires)
+                ?? throw new PulseFailure("сервер звука недоступен: " + failure, transient: true);
 
-        // Вывод первым: по нему выбирается запасной микрофон — той же карты.
-        _output = OpenDevice(_configuration.OutputDeviceId, AudioDeviceDirection.Render, snapshot);
-        _input = OpenInput(snapshot);
+            PulseSnapshot snapshot;
+            try
+            {
+                snapshot = PulseIntrospection.Snapshot(_connection, expires);
+            }
+            catch (InvalidOperationException e)
+            {
+                throw new PulseFailure(e.Message, transient: true);
+            }
+
+            // Вывод первым: по нему выбирается запасной микрофон — той же карты.
+            _output = OpenDevice(_configuration.OutputDeviceId, AudioDeviceDirection.Render, snapshot);
+            _input = OpenInput(snapshot);
+            if (_fallbackRoute is { } fallback)
+            {
+                var fallbackInput = snapshot.Find(fallback.Input, AudioDeviceDirection.Capture);
+                var outputDevice = snapshot.Find(fallback.Output, AudioDeviceDirection.Render);
+                if (fallbackInput is not null && outputDevice is not null
+                    && PulseDeviceRules.IsUsableInput(fallbackInput) && !outputDevice.PortUnplugged)
+                {
+                    _input = fallbackInput;
+                    _output = outputDevice;
+                    Diagnostic($"запасной звук: {fallbackInput.DisplayName} → {outputDevice.DisplayName}");
+                }
+                else
+                {
+                    _fallbackRoute = null;
+                }
+            }
+        }
 
         PulseDevice output = _output ?? throw new VoiceAudioException("нет устройства воспроизведения");
         _echoFree = PulseDeviceRules.IsEchoFree(output);
-        _renderedWithoutCapture = 0;
+        _renderedSinceTick = 0;
 
         int codecRate = (int)_configuration.Codec.SampleRate();
 
@@ -752,17 +873,28 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
         // приходит сразу, и всё, что он читает, уже должно стоять.
         // Привязка нужна обработчику отказа прежде, чем сервер начнёт слать события.
         PublishBinding(_input, output);
-        try
+        if (prepared is not null)
         {
-            _duplex = PulseDuplex.Open(_connection, _input, output, Render, reason => FailFromThread(reason));
+            if (!_duplex!.IsDuplexReady)
+            {
+                throw new VoiceAudioException("подготовленный маршрут гарнитуры отключился");
+            }
+            _duplex.AdoptCallbacks(Render, FailFromThread);
         }
-        catch (PulseFailure duplexFailure) when (_input is not null)
+        else
         {
-            Diagnostic($"двусторонний тракт не поднялся ({duplexFailure.Message}), пробуем только вывод");
-            // Успешный вывод подтверждает, что проблема ограничена захватом.
-            _input = null;
-            PublishBinding(null, output);
-            _duplex = PulseDuplex.Open(_connection, null, output, Render, reason => FailFromThread(reason));
+            try
+            {
+                _duplex = PulseDuplex.Open(_connection!, _input, output, Render, FailFromThread, expires);
+            }
+            catch (PulseFailure duplexFailure) when (_input is not null)
+            {
+                Diagnostic($"двусторонний тракт не поднялся ({duplexFailure.Message}), пробуем только вывод");
+                // Успешный вывод подтверждает, что проблема ограничена захватом.
+                _input = null;
+                PublishBinding(null, output);
+                _duplex = PulseDuplex.Open(_connection!, null, output, Render, FailFromThread, expires);
+            }
         }
 
         PulseDevice? input = _input;
@@ -1059,10 +1191,13 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
         int codecCount = 0;
         short[] frame = new short[_configuration.SamplesPerFrame];
         int holesSeen = 0;
+        var silenceClock = new CaptureSilenceClock(DeviceRate, _configuration.PacketTimeMilliseconds, Environment.TickCount64);
+        short[] silence = new short[frame.Length];
 
         while (!token.IsCancellationRequested)
         {
-            if (!duplex.CaptureReady.WaitOne(100))
+            bool captureReady = duplex.CaptureReady.WaitOne(20);
+            if (token.IsCancellationRequested)
             {
                 continue;
             }
@@ -1073,7 +1208,20 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
                 activity.NoteDiscontinuity();
             }
 
-            int count = duplex.TakeCaptured(incoming);
+            int count = captureReady ? duplex.TakeCaptured(incoming) : 0;
+            int packets = silenceClock.Advance(Environment.TickCount64, count > 0,
+                Interlocked.Exchange(ref _renderedSinceTick, 0));
+            for (int i = 0; i < packets; i++)
+            {
+                balance.NoteEncodedFrame();
+                Handlers.EncodedFrame?.Invoke(encoder.Encode(silence));
+            }
+
+            if (count == 0)
+            {
+                continue;
+            }
+
             activity.NoteDelivered(count);
 
             Span<float> fresh = incoming.AsSpan(0, count);
@@ -1227,10 +1375,7 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
             taken = ring.Read(destination);
         }
 
-        if (_input is null)
-        {
-            Interlocked.Add(ref _renderedWithoutCapture, destination.Length);
-        }
+        Interlocked.Add(ref _renderedSinceTick, destination.Length);
 
         _feedWake.Set();
 
@@ -1312,6 +1457,10 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
         float[] converted = new float[DeviceRate];
         double lastObserved = _uptime.Elapsed.TotalSeconds;
         bool silenceChecked = false;
+        long captureFragments = duplex.CaptureFragments;
+        double lastCapture = lastObserved;
+        bool captureStalled = false;
+        double nextHeadsetCheck = lastObserved + 10;
         WaitHandle[] wake = [token.WaitHandle, _feedWake];
 
         int receiveChunk = Math.Max(1, (int)_configuration.Codec.SampleRate() / 100);
@@ -1334,11 +1483,20 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
             double now = _uptime.Elapsed.TotalSeconds;
             ObserveBacklog(controller, fill, frameSamples, now - lastObserved);
             lastObserved = now;
+            if (now >= nextHeadsetCheck && Volatile.Read(ref _fallbackRoute) is { } fallback)
+            {
+                nextHeadsetCheck = now + 10;
+                _supervisor?.Notify(HeadsetReturnReason,
+                    () => !Volatile.Read(ref _stopRequested)
+                        && ReferenceEquals(fallback, Volatile.Read(ref _fallbackRoute)),
+                    "headset-return");
+            }
+
             toRender.SetRateCorrection(controller.Correction);
 
             if (silenceClock is not null)
             {
-                int packets = silenceClock.Advance(Interlocked.Exchange(ref _renderedWithoutCapture, 0));
+                int packets = silenceClock.Advance(Interlocked.Exchange(ref _renderedSinceTick, 0));
                 for (int i = 0; i < packets; i++)
                 {
                     Handlers.EncodedFrame?.Invoke(_encoder!.Encode(silence));
@@ -1347,9 +1505,39 @@ public sealed class PulseVoiceAudioEngine : IVoiceAudioEngine
             else
             {
                 SampleClocks(duplex, now);
+                long fragments = duplex.CaptureFragments;
+                if (fragments != captureFragments)
+                {
+                    captureFragments = fragments;
+                    lastCapture = now;
+                    captureStalled = false;
+                    // Кадры резервного микрофона не подтверждают восстановление гарнитуры.
+                    if (Volatile.Read(ref _fallbackRoute) is null
+                        && Interlocked.Exchange(ref _captureWarningActive, 0) != 0)
+                    {
+                        Diagnostic("микрофон снова передаёт кадры");
+                        Report(new VoiceAudioEvent.InputResumed());
+                    }
+                }
+                else if (!captureStalled && now - lastCapture >= SilenceWindow.TotalSeconds)
+                {
+                    captureStalled = true;
+                    Diagnostic("микрофон перестал передавать кадры");
+                    if (Interlocked.Exchange(ref _captureWarningActive, 1) == 0)
+                    {
+                        Report(new VoiceAudioEvent.InputStalled());
+                    }
+                    long stalledAtFragment = fragments;
+                    _supervisor?.Notify(CaptureStalledReason,
+                        () => !Volatile.Read(ref _stopRequested)
+                            && ReferenceEquals(duplex, Volatile.Read(ref _duplex))
+                            && duplex.CaptureFragments == stalledAtFragment
+                            && _captureRestartThrottle.TryAcquire(Environment.TickCount64),
+                        "capture-stalled");
+                }
             }
 
-            if (silenceClock is null && !silenceChecked && now >= SilenceWindow.TotalSeconds)
+            if (silenceClock is null && !captureStalled && !silenceChecked && now >= SilenceWindow.TotalSeconds)
             {
                 silenceChecked = true;
 

@@ -42,6 +42,8 @@ public abstract record VoiceAudioEvent
     /// Чинит человек — значит, сказать ему надо на панели, а не в журнале.
     /// </summary>
     public sealed record InputSilent(string DeviceName) : VoiceAudioEvent;
+    public sealed record InputStalled : VoiceAudioEvent;
+    public sealed record InputResumed : VoiceAudioEvent;
 
     /// <summary>Поток воспроизведения работает, вход недоступен.</summary>
     public sealed record InputUnavailable : VoiceAudioEvent;

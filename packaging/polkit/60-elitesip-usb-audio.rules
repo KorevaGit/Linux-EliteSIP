@@ -1,0 +1,9 @@
+// A local active operator may start only EliteSIP's constrained audio helper.
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.freedesktop.systemd1.manage-units"
+        && action.lookup("verb") === "start"
+        && subject.local && subject.active
+        && /^elitesip-rebind-usb-audio@[0-9]+\\x2d[0-9]+(\.[0-9]+)*:[0-9]+\.[0-9]+\.service$/.test(action.lookup("unit"))) {
+        return polkit.Result.YES;
+    }
+});

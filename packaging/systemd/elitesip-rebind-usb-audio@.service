@@ -1,0 +1,16 @@
+[Unit]
+Description=EliteSIP USB audio driver recovery (%I)
+StartLimitIntervalSec=120
+StartLimitBurst=1
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/elitesip-rebind-usb-audio %I
+TimeoutStartSec=10
+RuntimeDirectory=elitesip-usb-audio-repair
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict

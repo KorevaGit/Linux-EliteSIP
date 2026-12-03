@@ -157,6 +157,10 @@ internal sealed class ClientEventLog : IDisposable
         Crash,
         Connection,
         Update,
+        Audio,
+        AudioCapture,
+        AudioPlayback,
+        AudioCatalog,
     }
 
     internal enum Level

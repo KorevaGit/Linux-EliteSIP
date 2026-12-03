@@ -161,7 +161,15 @@ public sealed class AudioSettings : Observable
     [JsonIgnore]
     public bool GainIsAdjustable => !_automaticGainControl;
 
-    /// <summary>Шумодав. Выключать — только на гарнитуре: он же добирает эхо.</summary>
+    private bool _rejectIncomingDuringAudioRecovery;
+
+    public bool RejectIncomingDuringAudioRecovery
+    {
+        get => _rejectIncomingDuringAudioRecovery;
+        set => Set(ref _rejectIncomingDuringAudioRecovery, value);
+    }
+
+    /// <summary>Шумоподавление микрофона.</summary>
     public bool NoiseSuppression
     {
         get => _noiseSuppression;

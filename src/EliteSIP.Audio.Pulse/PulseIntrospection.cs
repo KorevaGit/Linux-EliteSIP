@@ -49,8 +49,9 @@ internal sealed record PulseSnapshot(
 internal static unsafe class PulseIntrospection
 {
     /// <summary>Снимает всё одним проходом. Бросает, если сервер ответил отказом.</summary>
-    internal static PulseSnapshot Snapshot(PulseConnection connection)
+    internal static PulseSnapshot Snapshot(PulseConnection connection, long? deadline = null)
     {
+        long expires = deadline ?? Environment.TickCount64 + 3000;
         var collector = new Collector(connection.Loop);
         GCHandle handle = GCHandle.Alloc(collector);
         try
@@ -58,9 +59,9 @@ internal static unsafe class PulseIntrospection
             nint userdata = GCHandle.ToIntPtr(handle);
             using (connection.Lock())
             {
-                Run(connection, LibPulse.ContextGetServerInfo(connection.Context, &OnServerInfo, userdata));
-                Run(connection, LibPulse.ContextGetSourceInfoList(connection.Context, &OnSourceInfo, userdata));
-                Run(connection, LibPulse.ContextGetSinkInfoList(connection.Context, &OnSinkInfo, userdata));
+                Run(connection, LibPulse.ContextGetServerInfo(connection.Context, &OnServerInfo, userdata), expires);
+                Run(connection, LibPulse.ContextGetSourceInfoList(connection.Context, &OnSourceInfo, userdata), expires);
+                Run(connection, LibPulse.ContextGetSinkInfoList(connection.Context, &OnSinkInfo, userdata), expires);
             }
 
             return new PulseSnapshot(collector.Sources, collector.Sinks, collector.DefaultSource, collector.DefaultSink);
@@ -71,7 +72,7 @@ internal static unsafe class PulseIntrospection
         }
     }
 
-    private static void Run(PulseConnection connection, nint operation)
+    private static void Run(PulseConnection connection, nint operation, long deadline)
     {
         if (operation == 0)
         {
@@ -83,7 +84,14 @@ internal static unsafe class PulseIntrospection
         {
             while (LibPulse.OperationGetState(operation) == LibPulse.OperationRunning)
             {
-                connection.Wait();
+                if (Environment.TickCount64 >= deadline)
+                {
+                    // Cancel before freeing the callback's GCHandle.
+                    LibPulse.OperationCancel(operation);
+                    throw new InvalidOperationException("звуковой сервер не выдал список устройств вовремя");
+                }
+
+                connection.PollUnlocked(deadline);
             }
         }
         finally
