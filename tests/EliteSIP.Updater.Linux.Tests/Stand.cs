@@ -153,7 +153,9 @@ internal sealed class FakeMachine : IMachine
 
     public bool IsPackageConfigured() => Configured;
 
-    public bool IsAppRunning() => AppRunning;
+    internal Func<bool>? AppRunningCheck { get; set; }
+
+    public bool IsAppRunning() => AppRunningCheck?.Invoke() ?? AppRunning;
 
     public bool IsInstalling() => Installing;
 

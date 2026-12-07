@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -30,11 +31,11 @@ namespace EliteSIP.App.PanelLine;
 ///
 /// <b>Кнопки «Пропустить эту версию» нет.</b> Это решение оригинала, и оно
 /// перенесено как есть: пропускать версию нельзя вовсе. Отсрочка — ровно
-/// полчаса, и предела ей нет: настойчивость напоминания заменяет принуждение, а
+/// час, и предела ей нет: настойчивость напоминания заменяет принуждение, а
 /// рабочее место, которое неделю жмёт «Отложить», — это вопрос настойчивости, а
 /// не политики.
 ///
-/// Полчаса отсрочки и два часа между проверками — разные сроки, и путать их не
+/// Час отсрочки и два часа между проверками — разные сроки, и путать их не
 /// надо: первое про уже скачанное, второе про поход в сеть.
 ///
 /// <b>Предложение не показывается в разговоре.</b> Проверка та же, что
@@ -88,7 +89,7 @@ internal sealed class UpdateService : IDisposable
     private static readonly TimeSpan FirstCheckDelay = TimeSpan.FromSeconds(5);
 
     /// <summary>Через сколько напомнить о скачанном после «Отложить».</summary>
-    private static readonly TimeSpan ReminderInterval = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan ReminderInterval = TimeSpan.FromHours(1);
 
     private static readonly TimeSpan BusyRetryInterval = TimeSpan.FromSeconds(5);
 
@@ -132,6 +133,8 @@ internal sealed class UpdateService : IDisposable
 
         _cycle = ui.CreateTimer(FirstCheckDelay);
         _reminder = ui.CreateTimer(ReminderInterval);
+        _handoffPoll = ui.CreateTimer(TimeSpan.FromMilliseconds(500));
+        _handoffPoll.Tick += (_, _) => PollHandoff();
 
         _cycle.Tick += async (_, _) => await TickAsync().ConfigureAwait(true);
         _reminder.Tick += (_, _) =>
@@ -192,7 +195,7 @@ internal sealed class UpdateService : IDisposable
     /// Служба сама окон не показывает: у неё нет ни владельца окна, ни права
     /// решать, когда человека можно отвлечь.
     /// </remarks>
-    internal Func<Version, bool>? AskToInstall { get; set; }
+    internal Action<Version?, string?>? ShowOffer { get; set; }
 
     /// <summary>Что делать перед установкой: снять регистрацию и закрыть приложение.</summary>
     internal Action? PrepareForRestart { get; set; }
@@ -237,90 +240,131 @@ internal sealed class UpdateService : IDisposable
         await CheckAsync(userInitiated: true).ConfigureAwait(true);
     }
 
-    /// <summary>
-    /// Показать предложение, если есть что предлагать и можно сейчас.
-    /// </summary>
-    ///
-    /// <remarks>
-    /// После звонка предложение может вернуться сразу, если отсрочка версии истекла.
-    /// </remarks>
-    internal void Offer(bool userInitiated = false)
+    private static readonly TimeSpan QuietAfterCall = TimeSpan.FromSeconds(15);
+    private long? _callEndedAt;
+    private readonly IUiTimer _handoffPoll;
+    private long _handoffStartedAt;
+    private bool _disposed;
+
+    internal void CallEnded()
     {
-        if (ReadyVersion is not { } version || _readyInstaller is null || AskToInstall is null)
+        _callEndedAt = Stopwatch.GetTimestamp();
+        if (ReadyVersion is not null)
         {
-            return;
+            ScheduleOffer(QuietAfterCall);
         }
+    }
 
-        // Вопрос уже на экране — второй не нужен.
-        //
-        // Окно вопроса модальное и держит свой цикл сообщений, а внутри него
-        // живут таймеры и привязки: конец разговора, напоминание, кнопка
-        // «Установить» и завершившаяся проверка звали `Offer` снова, и
-        // оператор получал два одинаковых окна подряд.
-        //
-        // И после согласия — тоже. «Обновить» ведёт к выходу, а выход снимает
-        // регистрацию, крутя очередь сообщений до двух секунд; конец разговора
-        // и прочие поводы звали `Offer` прямо там, и вопрос вставал второй раз
-        // поверх уходящего приложения. Оператор видел то же окно снова, а
-        // закрывалось всё только после второго «Обновить» (журнал 11 сентября
-        // 2026: «передано обновляльщику» дважды за секунду).
-        if (_isOffering || _isInstalling)
-        {
-            return;
-        }
-
-        if (!userInitiated && _schedule.DeferredUpdate is { } deferral
-            && deferral.Version == version.ToString()
-            && deferral.Until - DateTimeOffset.UtcNow is var remaining
-            && remaining > TimeSpan.Zero && remaining <= ReminderInterval)
-        {
-            ScheduleOffer(remaining);
-            return;
-        }
-
-        if (_isBusy())
+    internal void HideOfferForCall()
+    {
+        ShowOffer?.Invoke(null, null);
+        if (ReadyVersion is not null && !_isInstalling && !_disposed)
         {
             ScheduleOffer(BusyRetryInterval);
+        }
+    }
+
+    private TimeSpan CallDelay()
+    {
+        if (_isBusy())
+        {
+            return BusyRetryInterval;
+        }
+
+        return _callEndedAt is { } ended ? QuietAfterCall - Stopwatch.GetElapsedTime(ended) : TimeSpan.Zero;
+    }
+
+    private TimeSpan DeferralRemaining(Version version)
+        => _schedule.DeferredUpdate is { } deferral && deferral.Version == version.ToString()
+            ? deferral.Until - DateTimeOffset.UtcNow : TimeSpan.Zero;
+
+    internal void Offer(bool userInitiated = false)
+    {
+        if (_disposed || _isInstalling || ReadyVersion is not { } version || _readyInstaller is null)
+        {
+            return;
+        }
+
+        var delay = CallDelay();
+        if (!userInitiated && DeferralRemaining(version) is var remaining && remaining > delay)
+        {
+            delay = remaining;
+        }
+
+        if (delay > TimeSpan.Zero)
+        {
+            ShowOffer?.Invoke(null, null);
+            ScheduleOffer(delay);
             return;
         }
 
         _reminder.Stop();
+        ShowOffer?.Invoke(version, ReadyNotes);
+    }
 
-        bool accepted;
-        _isOffering = true;
-        try
+    internal void DismissOffer()
+    {
+        if (ReadyVersion is { } version && !_isInstalling && !_disposed)
         {
-            accepted = AskToInstall(version);
-        }
-        finally
-        {
-            _isOffering = false;
-        }
-
-        if (!accepted)
-        {
-            _log($"обновление {version} отложено на {ReminderInterval.TotalMinutes:0} минут");
+            ShowOffer?.Invoke(null, null);
             Defer(version);
+        }
+    }
+
+    internal void InstallNow()
+    {
+        if (_disposed || _isInstalling || ReadyVersion is not { } version || _readyInstaller is null)
+        {
             return;
         }
 
-        // Модальное окно продолжает обрабатывать входящие звонки.
-        if (_isBusy() || ReadyVersion != version)
+        if (CallDelay() > TimeSpan.Zero)
         {
-            ScheduleOffer(BusyRetryInterval);
+            Offer(userInitiated: true);
             return;
         }
 
         _isInstalling = true;
         _cycle.Stop();
-
-        if (!Install())
+        _reminder.Stop();
+        ShowOffer?.Invoke(null, null);
+        if (!_handoff.Request(version, _log))
         {
-            // Передать не вышло — предложение вернётся, как после «Отложить».
             _isInstalling = false;
             _cycle.Start();
             Defer(version);
+            return;
         }
+
+        _handoffStartedAt = Stopwatch.GetTimestamp();
+        _handoffPoll.Start();
+    }
+
+    private void PollHandoff()
+    {
+        if (_disposed || ReadyVersion is not { } version)
+        {
+            _handoffPoll.Stop();
+            return;
+        }
+
+        if (CallDelay() <= TimeSpan.Zero && _handoff.IsReadyToInstall())
+        {
+            _handoffPoll.Stop();
+            PrepareForRestart?.Invoke();
+            return;
+        }
+
+        if (Stopwatch.GetElapsedTime(_handoffStartedAt) < TimeSpan.FromSeconds(60))
+        {
+            return;
+        }
+
+        _log($"обновляльщик не подтвердил готовность установить {version}");
+        _handoffPoll.Stop();
+        _isInstalling = false;
+        _cycle.Start();
+        Defer(version);
     }
 
     private void Defer(Version version)
@@ -336,56 +380,16 @@ internal sealed class UpdateService : IDisposable
         _reminder.Start();
     }
 
-    /// <summary>Висит ли вопрос об установке на экране прямо сейчас.</summary>
-    private bool _isOffering;
-
     /// <summary>Оператор согласился, приложение уходит под установщик.</summary>
     private bool _isInstalling;
 
     public void Dispose()
     {
+        _disposed = true;
+        _handoffPoll.Stop();
+        ShowOffer?.Invoke(null, null);
         _cycle.Stop();
         _reminder.Stop();
-    }
-
-    /// <summary>
-    /// Передаёт обновление обновляльщику.
-    /// </summary>
-    ///
-    /// <remarks>
-    /// Прежде здесь запускался установщик. Под политикой заказчика так нельзя:
-    /// скачанный файл лежит в каталоге, откуда запуск запрещён, а ставить надо
-    /// в <c>Program Files</c>, куда оператор не пишет. Установку делает
-    /// <c>EliteSIP.Updater</c> от SYSTEM — см. <see cref="IUpdateHandoff"/>.
-    ///
-    /// <b>Уходим с дороги только если задачу удалось разбудить.</b> Иначе она
-    /// проснётся сама в течение десяти минут, и всё это время оператор сидел бы
-    /// без телефона неизвестно почему. Пусть лучше нас закроет установщик:
-    /// брошенная регистрация переживёт себя минуту-другую, а вот десять минут
-    /// тишины оператор объяснить не сможет.
-    /// </remarks>
-    private bool Install()
-    {
-        if (ReadyVersion is not { } version)
-        {
-            return false;
-        }
-
-        if (!_handoff.Request(version, _log))
-        {
-            return false;
-        }
-
-        _log($"обновление {version} передано обновляльщику");
-
-        if (_handoff.Trigger(_log))
-        {
-            PrepareForRestart?.Invoke();
-        }
-
-        // Согласие записано: даже если задачу не удалось разбудить, она
-        // проснётся сама, и спрашивать второй раз не о чем.
-        return true;
     }
 
     private async Task TickAsync()
@@ -426,7 +430,7 @@ internal sealed class UpdateService : IDisposable
 
     private async Task RunCheckAsync(bool userInitiated)
     {
-        if (_isChecking)
+        if (_isChecking || _disposed || _isInstalling)
         {
             return;
         }
@@ -468,6 +472,11 @@ internal sealed class UpdateService : IDisposable
 
             if (!manifest.IsNewerThan(Installed))
             {
+                _readyInstaller = null;
+                ReadyVersion = null;
+                ReadyNotes = string.Empty;
+                ShowOffer?.Invoke(null, null);
+                _announce(null);
                 LastResult = Resources.Strings.Get("UpdatesUpToDate");
 
                 if (userInitiated)
@@ -517,10 +526,17 @@ internal sealed class UpdateService : IDisposable
             // в полсотни мегабайт и обрывалась на девятнадцатой секунде.
             using CancellationTokenSource download = new(ChannelRequest.DownloadTimeout);
 
-            var installer = await DownloadAsync(manifest, channel, download.Token).ConfigureAwait(true);
+            var path = Path.Combine(_handoff.UpdatesDirectory, ReleaseLine.Current.FileName(manifest.Version));
+            var alreadyStaged = await VerifyStagedAsync(path, manifest, download.Token).ConfigureAwait(true);
+            var installer = alreadyStaged ? path : await DownloadAsync(manifest, channel, download.Token).ConfigureAwait(true);
             if (installer is null)
             {
                 LastResult = Resources.Strings.Get("UpdatesDownloadFailed");
+                return;
+            }
+
+            if (_disposed)
+            {
                 return;
             }
 
@@ -614,6 +630,26 @@ internal sealed class UpdateService : IDisposable
             {
                 // Занят или закрыт — уберём в следующий раз.
             }
+        }
+    }
+
+    private static async Task<bool> VerifyStagedAsync(string path, ReleaseManifest manifest, CancellationToken cancellation)
+    {
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        try
+        {
+            await using var file = File.OpenRead(path);
+            return file.Length == manifest.Size && string.Equals(
+                Convert.ToHexString(await SHA256.HashDataAsync(file, cancellation).ConfigureAwait(false)),
+                manifest.Sha256, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
         }
     }
 

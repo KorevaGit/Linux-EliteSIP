@@ -62,14 +62,20 @@ public sealed class UpdateExchangeTests : IDisposable
     }
 
     [Fact]
-    public void С_дороги_уходим_только_если_есть_путь_обновляльщика()
+    public void Подтверждение_относится_к_конкретному_запросу()
     {
         var exchange = new UpdateExchange(_root, PathUnit);
+        var version = new Version(0, 1, 3);
 
-        Assert.False(exchange.Trigger(_ => { }));
+        Assert.True(exchange.Request(version, _ => { }));
+        Assert.False(exchange.IsReadyToInstall());
 
-        File.WriteAllText(PathUnit, "[Path]");
-        Assert.True(exchange.Trigger(_ => { }));
+        File.WriteAllText(PathUnit, "0.1.3 0");
+        Assert.False(exchange.IsReadyToInstall());
+
+        var written = File.GetLastWriteTimeUtc(Path.Combine(_root, "update-requested"));
+        File.WriteAllText(PathUnit, FormattableString.Invariant($"0.1.3 {written.Ticks}"));
+        Assert.True(exchange.IsReadyToInstall());
     }
 
     [Fact]

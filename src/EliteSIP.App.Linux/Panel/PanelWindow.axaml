@@ -10,7 +10,7 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:theme="using:EliteSIP.App.Theme" xmlns:panel="using:EliteSIP.App.Panel" xmlns:res="using:EliteSIP.App.Resources" x:Class="EliteSIP.App.Panel.PanelWindow" x:DataType="panel:PanelViewModel" Title="{res:Loc PanelWindowTitle}" Width="324" MinWidth="270" SizeToContent="Height" CanResize="True" WindowStartupLocation="CenterScreen" Icon="avares://EliteSIP.App.Linux/Assets/elitesip.png">
 
   <Border Name="Frame">
-    <Grid Name="Root" Margin="8" RowDefinitions="22,8,*,8,Auto">
+    <Grid Name="Root" Margin="8" RowDefinitions="22,8,*,8,Auto,Auto">
 
       <!-- MARK: Шапка: капсула профиля, состояние, настройки -->
       <Grid Grid.Row="0" Name="StatusRow" ColumnDefinitions="Auto,*,Auto">
@@ -271,6 +271,24 @@
       </Grid>
 
       <!-- MARK: Нижний ряд: позвонить или положить трубку, история -->
+      <Border Grid.Row="5" Name="UpdateBanner" IsVisible="False" Margin="0,8,0,0"
+              Padding="8" Background="{DynamicResource CallFieldBrush}"
+              CornerRadius="{StaticResource ControlCornerRadius}">
+        <StackPanel Spacing="6">
+          <TextBlock Name="UpdateBannerTitle" TextWrapping="Wrap"/>
+          <Expander Name="UpdateDetails" Header="{res:Loc UpdateWhatsNew}"
+                    ExpandDirection="Down" Expanded="OnUpdateDetailsChanged" Collapsed="OnUpdateDetailsChanged">
+            <ScrollViewer MaxHeight="120">
+              <TextBlock Name="UpdateNotes" TextWrapping="Wrap"/>
+            </ScrollViewer>
+          </Expander>
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <Button Content="{res:Loc UpdateOfferInstall}" Click="OnInstallUpdate"/>
+            <Button Content="{res:Loc UpdateLater}" Click="OnDismissUpdate"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
       <Grid Grid.Row="4" Height="62" ColumnDefinitions="*,8,72">
         <Button Grid.Column="0" Classes="surface call" Classes.hangup="{Binding IsInCall}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Command="{Binding CallOrHangUp}" IsEnabled="{Binding IsCallButtonEnabled}">
           <StackPanel Orientation="Horizontal">

@@ -243,7 +243,7 @@ public sealed partial class App : Application, IDisposable
         var settings = _settings;
         _incoming = new IncomingCallPresenter(Log, () => _panelWindow)
         {
-            BeforeShow = () => _updateOffer?.Close(),
+            BeforeShow = () => _updates?.HideOfferForCall(),
             WindowPriorityChanged = RefreshWindowPriority,
             RestorePlacement = () => settings.IncomingPlacement.Origin,
             SavePlacement = origin => settings.IncomingPlacement.Origin = origin,
@@ -494,12 +494,13 @@ public sealed partial class App : Application, IDisposable
         ReportConfirmedUpdate(settings.Maintenance);
         _phone!.RecoverConnection = () => Reconnect("канал закрыт");
         _phone.Answered = () => Dispatcher.UIThread.Post(ShowPanel);
+        _phone.IncomingCallEnded = () => _updates?.CallEnded();
         _phone.RecordSupportDiagnostic = _runtimeDiagnostics.RecordLocal;
         _phone.RecordSipTrace = (outgoing, data) => GetLogFile()?.WriteSipTrace(outgoing, data);
         _runtimeDiagnostics.RecordLocal($"Запуск EliteSIP {SettingsViewModel.Version}; SIP-трасса={settings.Maintenance.LogsSipTrace}; файловый журнал={settings.Maintenance.LogToFile}");
 
         _updates = new UpdateService(
-            isBusy: () => _phone!.BlocksUpdateOffer,
+            isBusy: () => _quitting || _phone!.BlocksUpdateOffer,
             announce: version => Log(version is null
                 ? "обновление больше не ждёт"
                 : $"обновление {version} ждёт решения оператора"),
@@ -509,7 +510,7 @@ public sealed partial class App : Application, IDisposable
             schedule: settings.Maintenance,
             log: Log)
         {
-            AskToInstall = AskToInstallUpdate,
+            ShowOffer = (version, notes) => _panelWindow?.SetUpdateOffer(version, notes),
             PrepareForRestart = () =>
             {
                 ClientEventLog.Shared.NoteShutdown("установка обновления");
@@ -517,6 +518,8 @@ public sealed partial class App : Application, IDisposable
             },
         };
 
+        _panelWindow!.InstallUpdate = _updates.InstallNow;
+        _panelWindow.DismissUpdate = _updates.DismissOffer;
         _updates.Start();
         Mark("обновления");
 
@@ -524,7 +527,7 @@ public sealed partial class App : Application, IDisposable
         {
             if (change.PropertyName is nameof(PanelViewModel.IsInCall) && panel.IsInCall)
             {
-                _updateOffer?.Close();
+                _updates?.HideOfferForCall();
                 _recordingPreview?.Cancel();
             }
             if (change.PropertyName is nameof(PanelViewModel.IsInCall) && !panel.IsInCall)
@@ -537,7 +540,7 @@ public sealed partial class App : Application, IDisposable
                     Reconnect(pending);
                 }
 
-                _updates?.Offer();
+                _updates?.CallEnded();
             }
         };
     }
@@ -975,7 +978,7 @@ public sealed partial class App : Application, IDisposable
         }
 
         _quitting = true;
-        _updateOffer?.Close();
+        _updates?.HideOfferForCall();
 
         if (_phone is not null)
         {

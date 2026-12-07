@@ -45,8 +45,8 @@ public interface IUpdateHandoff
     /// <summary>Оставить согласие на установку этой версии. <c>false</c> — не вышло.</summary>
     public bool Request(Version version, Action<string> log);
 
-    /// <summary>Разбудить обновляльщика сейчас, не дожидаясь его такта. <c>false</c> — не вышло.</summary>
-    public bool Trigger(Action<string> log);
+    /// <summary>Обновляльщик проверил пакет и ждёт завершения клиента.</summary>
+    public bool IsReadyToInstall();
 }
 
 /// <summary>Автозапуск при входе в систему — переключатель в «Обслуживании».</summary>

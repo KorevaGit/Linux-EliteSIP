@@ -32,9 +32,9 @@ public static class HistoryConverters
     });
 
     public static IValueConverter CallStamp { get; } = new FuncValueConverter<DateTimeOffset, string>(
-        moment => moment.ToLocalTime().ToString("HH:mm dd.MM.yyyy", CultureInfo.CurrentCulture));
+        moment => moment.ToLocalTime().ToString("HH:mm:ss dd.MM.yyyy", CultureInfo.CurrentCulture));
 
-    public static IValueConverter CallTime { get; } = new FuncValueConverter<DateTimeOffset, string>(moment => moment.ToLocalTime().ToString("HH:mm", CultureInfo.CurrentCulture));
+    public static IValueConverter CallTime { get; } = new FuncValueConverter<DateTimeOffset, string>(moment => moment.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture));
     public static IValueConverter CallDate { get; } = new FuncValueConverter<DateTimeOffset, string>(moment => moment.ToLocalTime().ToString("dd.MM.yyyy", CultureInfo.CurrentCulture));
 
     /// <summary>Отсечён фильтром входящих: красный крестик и красная подпись «Спам».</summary>

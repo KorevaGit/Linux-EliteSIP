@@ -25,9 +25,8 @@ public enum DialogButtons
 /// </summary>
 ///
 /// <remarks>
-/// <see cref="Ask"/> синхронный, как <c>ShowDialog</c> WPF: на ответ ждут и
-/// общий код (<c>UpdateService.AskToInstall</c> возвращает <c>bool</c>), и
-/// обработчики окон, которые за ним что-то сохраняют или отменяют. В Avalonia
+/// <see cref="Ask"/> синхронный, как <c>ShowDialog</c> WPF: обработчики окон ждут ответа
+/// перед сохранением или отменой действия. В Avalonia
 /// модальный показ асинхронный, поэтому ответ дожидается вложенным циклом
 /// окна (<see cref="Dispatcher.MainLoop"/>) — тем же, чем WPF крутил
 /// <c>ShowDialog</c>.

@@ -81,7 +81,7 @@ mkdir -p "$program" "$output"
 
 # --- Публикация -------------------------------------------------------------
 #
-# Самодостаточная, с ReadyToRun (план, W-L7, «Рантайм»): на Mint 22 зависимая
+# Самодостаточная, с ReadyToRun (план, W-L7, «Рантайм»): на Mint зависимая
 # публикация означала бы репозиторий Microsoft или PPA с .NET 10 на каждой
 # машине — ещё один источник пакетов, который обновляется мимо нашей линии.
 #
@@ -162,9 +162,9 @@ done
 doc="$stage/usr/share/doc/elitesip"
 install -D -m 0644 "$root/packaging/debian/copyright" "$doc/copyright"
 {
-    echo "elitesip ($version) noble; urgency=medium"
+    echo "elitesip ($version) stable; urgency=medium"
     echo
-    echo "  * Выпуск EliteSIP $version для Linux Mint 22 / Ubuntu 24.04."
+    echo "  * Выпуск EliteSIP $version для Linux Mint 21 и 22, Ubuntu 22.04 и 24.04, Debian 13."
     echo "  * Конфигурация: $configuration; ReadyToRun: $ready_to_run."
     echo "  * Коммит: $(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo неизвестен)."
     echo

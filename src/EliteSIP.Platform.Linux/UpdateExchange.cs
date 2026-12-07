@@ -29,12 +29,13 @@ namespace EliteSIP.Platform.Linux;
 /// добиться: обновляльщик ставит только подписанный выпуск.
 /// </para>
 /// </remarks>
-internal sealed class UpdateExchange(string directory = UpdateExchange.InstalledDirectory, string pathUnit = UpdateExchange.InstalledPathUnit) : IUpdateHandoff
+internal sealed class UpdateExchange(string directory = UpdateExchange.InstalledDirectory, string readyPath = UpdateExchange.InstalledReadyPath) : IUpdateHandoff
 {
     internal const string InstalledDirectory = "/var/lib/elitesip/updates";
 
-    /// <summary>Где пакет кладёт путь, который будит обновляльщика.</summary>
-    internal const string InstalledPathUnit = "/usr/lib/systemd/system/elitesip-updater.path";
+    internal const string InstalledReadyPath = "/var/lib/elitesip/update-report/install-ready";
+
+    private string? _requestStamp;
 
     private const UnixFileMode Everyone =
         UnixFileMode.UserRead | UnixFileMode.UserWrite
@@ -64,38 +65,33 @@ internal sealed class UpdateExchange(string directory = UpdateExchange.Installed
             return false;
         }
 
+        _requestStamp = null;
         if (!TryWrite(RequestPath, version.ToString(3), out var error))
         {
             log($"обновление не передано: {error}");
             return false;
         }
 
+        _requestStamp = FormattableString.Invariant(
+            $"{version.ToString(3)} {File.GetLastWriteTimeUtc(RequestPath).Ticks}");
         return true;
     }
 
-    /// <summary>
-    /// Будить обновляльщика не нужно — его будит запись отметки. Отвечает,
-    /// есть ли кому проснуться.
-    /// </summary>
-    ///
-    /// <remarks>
-    /// От ответа зависит, уходить ли приложению с дороги (<c>PrepareForRestart</c>):
-    /// ушедший софтфон поднимает обновляльщик после установки — удачной или
-    /// нет. Если пути нет, обновляльщик всё равно проснётся по таймеру в течение
-    /// десяти минут, но уходить заранее не стоит: оператор сидел бы без
-    /// телефона неизвестно почему.
-    /// </remarks>
-    public bool Trigger(Action<string> log)
+    public bool IsReadyToInstall()
     {
-        ArgumentNullException.ThrowIfNull(log);
-
-        if (File.Exists(pathUnit))
+        if (_requestStamp is null)
         {
-            return true;
+            return false;
         }
 
-        log($"обновляльщик сразу не проснётся: нет {pathUnit} — подождём его такта");
-        return false;
+        try
+        {
+            return File.ReadAllText(readyPath) == _requestStamp;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

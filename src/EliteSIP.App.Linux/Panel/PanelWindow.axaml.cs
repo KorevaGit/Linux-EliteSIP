@@ -89,6 +89,32 @@ public partial class PanelWindow : Window
         VolumeSlider.Attach(MicrophoneVolume);
     }
 
+    internal Action? InstallUpdate { get; set; }
+    internal Action? DismissUpdate { get; set; }
+
+    internal void SetUpdateOffer(Version? version, string? notes)
+    {
+        UpdateBannerTitle.Text = version is null ? null : Strings.Format("UpdatesReady", version.ToString(3));
+        UpdateNotes.Text = notes;
+        UpdateDetails.IsVisible = !string.IsNullOrWhiteSpace(notes);
+        if (version is null)
+        {
+            UpdateDetails.IsExpanded = false;
+        }
+        UpdateBanner.IsVisible = version is not null;
+        if (IsVisible)
+        {
+            Dispatcher.UIThread.Post(Relayout, DispatcherPriority.Loaded);
+        }
+    }
+
+    private void OnUpdateDetailsChanged(object? sender, RoutedEventArgs args)
+        => Dispatcher.UIThread.Post(Relayout, DispatcherPriority.Loaded);
+
+    private void OnInstallUpdate(object? sender, RoutedEventArgs args) => InstallUpdate?.Invoke();
+
+    private void OnDismissUpdate(object? sender, RoutedEventArgs args) => DismissUpdate?.Invoke();
+
     public PanelViewModel Model { get; }
 
     public Func<(double Left, double Top)?>? RestorePlacement { get; init; }

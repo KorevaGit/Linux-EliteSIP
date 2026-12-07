@@ -54,6 +54,8 @@ internal sealed record Layout(string Program, string Shared, string Trusted, str
 
     internal string Reports => Path.Combine(Path.GetDirectoryName(Trusted)!, "update-report");
 
+    internal string InstallReady => Path.Combine(Reports, "install-ready");
+
     internal string PendingReceipt => Path.Combine(Trusted, EliteSIP.PanelLink.UpdateReceipt.PendingName);
 
     internal string ConfirmedReceipt => Path.Combine(Reports, EliteSIP.PanelLink.UpdateReceipt.ConfirmedName);

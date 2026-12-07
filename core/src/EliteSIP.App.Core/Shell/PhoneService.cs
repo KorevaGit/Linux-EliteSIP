@@ -216,6 +216,8 @@ public sealed class PhoneService : IDisposable
 
     internal bool BlocksUpdateOffer => IsCallActive || _records.Count != 0;
 
+    internal Action? IncomingCallEnded { get; set; }
+
     internal Action<string>? RecordSupportDiagnostic { get; set; }
     internal Action<bool, ReadOnlyMemory<byte>>? RecordSipTrace { get; set; }
 
@@ -1057,6 +1059,8 @@ public sealed class PhoneService : IDisposable
             _records.Remove(call.CallId);
             ClientEventLog.Shared.CallFinished(call.CallId, "отклонён оператором", failed: false);
         }
+
+        IncomingCallEnded?.Invoke();
     }
 
     /// <summary>Ведёт входящий до конца: отмена звонящим, отбой, завершение.</summary>
@@ -1114,7 +1118,8 @@ public sealed class PhoneService : IDisposable
             _records.Remove(callId, out var record);
             bool withdrawn = wasWithdrawn
                 && record is { WasDistribution: true, IsAnswered: false };
-            if (_ringingWindowCallId == callId)
+            var wasRinging = _ringingWindowCallId == callId;
+            if (wasRinging)
             {
                 _ringingWindowCallId = null;
                 if (withdrawn)
@@ -1135,6 +1140,10 @@ public sealed class PhoneService : IDisposable
 
             ClientEventLog.Shared.CallFinished(callId, reason, failed: outcome is CallOutcome.Failed);
             SyncLines();
+            if (wasRinging)
+            {
+                IncomingCallEnded?.Invoke();
+            }
         });
 
     /// <summary>Кладёт трубку на активной линии.</summary>
@@ -2218,7 +2227,7 @@ public sealed class PhoneService : IDisposable
                 // и «сервер не отвечает» чинятся разным, и слот беды обязан их
                 // различать. Кода ответа здесь нет намеренно — он в журнале.
                 _panel.Trouble = new Trouble(
-                    failed.Reason,
+                    failed.AuthenticationRejected ? Strings.Get("TroubleRegistrationAuth") : failed.Reason,
                     "exclamationmark.triangle",
                     IsFailure: true,
                     OpensSettings: true);

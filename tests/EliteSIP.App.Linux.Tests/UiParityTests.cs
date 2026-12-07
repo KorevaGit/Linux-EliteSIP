@@ -103,8 +103,18 @@ public sealed class UiParityTests
     public void Update_notes_are_plain_scrollable_text_and_recording_reader_has_finite_samples()
     {
         var notes="<script>literal</script>\n"+string.Join("\n",Enumerable.Repeat("Long release note",100));
-        var window=new UpdateOffer(new Version(0,1,7),new Version(0,1,8),notes);window.Show();
-        try { var scroll=Assert.Single(window.GetVisualDescendants().OfType<ScrollViewer>());Assert.Equal(notes,Assert.IsType<TextBlock>(scroll.Content).Text);Assert.True(scroll.Bounds.Height<=340); }
+        var window = new PanelWindow { AllowsClosing = true };
+        window.SetUpdateOffer(new Version(0, 1, 8), notes);
+        window.Show();
+        try
+        {
+            var details = window.FindControl<Expander>("UpdateDetails")!;
+            details.IsExpanded = true;
+            Dispatcher.UIThread.RunJobs();
+            var scroll = Assert.IsType<ScrollViewer>(details.Content);
+            Assert.Equal(notes, Assert.IsType<TextBlock>(scroll.Content).Text);
+            Assert.InRange(scroll.Bounds.Height, 1, 120);
+        }
         finally { window.Close(); }
         var samples=new RecordingSamples([short.MinValue,0,short.MaxValue],8000);var buffer=new float[8];Assert.Equal(3,samples.Read(buffer));Assert.Equal(-1,buffer[0]);Assert.Equal(0,samples.Read(buffer));
     }

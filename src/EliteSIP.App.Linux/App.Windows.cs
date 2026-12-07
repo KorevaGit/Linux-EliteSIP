@@ -26,7 +26,6 @@ namespace EliteSIP.App;
 public sealed partial class App
 {
     private SettingsWindow? _settingsWindow;
-    private UpdateOffer? _updateOffer;
     private CallHistoryWindow? _historyWindow;
     private AdministrationWindow? _administrationWindow;
 
@@ -299,21 +298,6 @@ public sealed partial class App
 
         _appearance!.Appearance = _settings!.Appearance.Theme;
         return true;
-    }
-
-    private bool AskToInstallUpdate(Version version)
-    {
-        var offer = new UpdateOffer(
-            EliteSIP.App.Platform.ProductVersion.Current, version, _updates?.ReadyNotes ?? string.Empty);
-        _updateOffer = offer;
-        try
-        {
-            return offer.Ask(_panelWindow);
-        }
-        finally
-        {
-            _updateOffer = null;
-        }
     }
 
     private long _selfTestGeneration;

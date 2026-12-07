@@ -5,8 +5,9 @@ Priority: optional
 Architecture: amd64
 Maintainer: @MAINTAINER@
 Installed-Size: @SIZE@
-Depends: libc6, libstdc++6, libgcc-s1, zlib1g, libicu74 | libicu76, libssl3t64, libfontconfig1, libfreetype6, libx11-6, libxi6, libxss1, libxrandr2, libxcursor1, libxext6, libxfixes3, libice6, libsm6, libpulse0, iputils-ping, systemd
+Depends: libc6, libstdc++6, libgcc-s1, zlib1g, libicu74 | libicu76 | libicu70, libssl3t64 | libssl3, libfontconfig1, libfreetype6, libx11-6, libxi6, libxss1, libxrandr2, libxcursor1, libxext6, libxfixes3, libice6, libsm6, libpulse0, iputils-ping, systemd
 Description: EliteSIP — софтфон для звонков через АТС компании
- Софтфон EliteSIP для Linux Mint 22, Ubuntu 24.04 и Debian 13 (X11). Программа ставится
+ Софтфон EliteSIP для Linux Mint 21 и 22, Ubuntu 22.04 и 24.04, Debian 13 (X11).
+ Программа ставится
  в /opt/elitesip; обновления ставит служба elitesip-updater от root после
  согласия оператора — оператору права администратора не нужны.

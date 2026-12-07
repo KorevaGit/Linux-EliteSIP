@@ -49,6 +49,7 @@ internal sealed class UpdaterRun(Layout layout, IMachine machine, HttpClient htt
 
     internal async Task<int> RunAsync()
     {
+        TryDelete(layout.InstallReady);
         RelaunchIfPending();
 
         // Отметки нет — обычное состояние, и молчать о нём надо тоже обычно.
@@ -143,6 +144,17 @@ internal sealed class UpdaterRun(Layout layout, IMachine machine, HttpClient htt
         var trusted = Path.Combine(layout.Trusted, Line.FileName(manifest.Version));
         await File.WriteAllBytesAsync(trusted, payload).ConfigureAwait(false);
 
+        // Обещаем вернуть клиент до того, как попросим его завершиться.
+        await File.WriteAllTextAsync(layout.RelaunchMarker, manifest.Version.ToString(3)).ConfigureAwait(false);
+
+        if (pending is { } ready && !await WaitForClientExitAsync(ready).ConfigureAwait(false))
+        {
+            Request.MarkHandled(ready, layout.RequestHandled);
+            TryDelete(layout.RelaunchMarker);
+            log("клиент не завершился — установка отложена");
+            return 0;
+        }
+
         // Отметка помечается обработанной до установки, а не после — иначе
         // сорвавшаяся установка повторялась бы по кругу каждые десять минут.
         if (pending is { } accepted)
@@ -156,9 +168,6 @@ internal sealed class UpdaterRun(Layout layout, IMachine machine, HttpClient htt
             await File.WriteAllTextAsync(layout.PendingReceipt, receipt.ToString()).ConfigureAwait(false);
         }
 
-        // Отметка «поднять после установки» — до установки: софтфон ушёл, и
-        // вернуть его обязан кто-то, кто переживёт установку.
-        await File.WriteAllTextAsync(layout.RelaunchMarker, manifest.Version.ToString(3)).ConfigureAwait(false);
 
         var installLog = Path.Combine(layout.Trusted, $"install-{manifest.Version.ToString(3)}.log");
         if (!machine.StartInstall(trusted, installLog, out var why))
@@ -173,6 +182,33 @@ internal sealed class UpdaterRun(Layout layout, IMachine machine, HttpClient htt
 
         log($"выпуск {manifest.Version} передан службе установки");
         return 0;
+    }
+
+    private async Task<bool> WaitForClientExitAsync(Consent consent)
+    {
+        if (!machine.IsAppRunning())
+        {
+            return true;
+        }
+
+        try
+        {
+            WritePublicReport(layout.InstallReady, consent.Stamp);
+            for (int attempt = 0; attempt < 30; attempt++)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false);
+                if (!machine.IsAppRunning())
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        finally
+        {
+            TryDelete(layout.InstallReady);
+        }
     }
 
     /// <summary>Не запускается ли установленный выпуск — см. <see cref="Recovery"/>.</summary>
@@ -282,19 +318,32 @@ internal sealed class UpdaterRun(Layout layout, IMachine machine, HttpClient htt
 
         try
         {
-            var temporary = layout.ConfirmedReceipt + ".tmp";
-            File.WriteAllText(temporary, receipt.ToString());
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite
-                    | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
-            }
-            File.Move(temporary, layout.ConfirmedReceipt, overwrite: true);
+            WritePublicReport(layout.ConfirmedReceipt, receipt.ToString());
             TryDelete(layout.PendingReceipt);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             log($"не удалось сохранить подтверждение установки: {error.GetType().Name}");
+        }
+    }
+
+    private static void WritePublicReport(string path, string content)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temporary = path + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, content);
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite
+                    | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            }
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            TryDelete(temporary);
         }
     }
 

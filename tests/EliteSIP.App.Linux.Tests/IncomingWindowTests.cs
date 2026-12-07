@@ -44,24 +44,21 @@ public sealed class IncomingWindowTests
     [AvaloniaFact]
     public void Incoming_call_dismisses_update_offer_with_hidden_panel()
     {
-        var panel = new Window();
-        var offer = new UpdateOffer(new Version(1, 0, 6), new Version(1, 0, 7), "Update");
+        var panel = new EliteSIP.App.Panel.PanelWindow();
+        panel.SetUpdateOffer(new Version(1, 0, 7), "Update");
+        var banner = panel.FindControl<Border>("UpdateBanner")!;
+        Assert.True(banner.IsVisible);
         bool rang = false;
         using var incoming = new IncomingCallPresenter(_ => { }, () => null)
         {
-            BeforeShow = offer.Close,
+            BeforeShow = () => panel.SetUpdateOffer(null, null),
             StartRingtone = () => rang = true,
         };
-        offer.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
-        {
-            var subject = IncomingCallSubject.Classify(
-                "702", "Test", requestsAutoAnswer: false, ownNumber: "701", masksMobileNumbers: false);
-            incoming.Show(subject, new CallGuardPolicy(), () => { }, () => { });
-        });
+        var subject = IncomingCallSubject.Classify(
+            "702", "Test", requestsAutoAnswer: false, ownNumber: "701", masksMobileNumbers: false);
+        incoming.Show(subject, new CallGuardPolicy(), () => { }, () => { });
 
-        Assert.False(offer.Ask(panel));
-
-        Assert.False(offer.IsVisible);
+        Assert.False(banner.IsVisible);
         Assert.True(rang);
     }
 

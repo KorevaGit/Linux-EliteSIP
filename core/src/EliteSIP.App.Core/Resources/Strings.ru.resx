@@ -1755,4 +1755,7 @@
   <data name="AdminCategoryInternational" xml:space="preserve"><value>Международный</value></data>
   <data name="AdminCategoryHidden" xml:space="preserve"><value>Скрытый</value></data>
   <data name="AdminCategoryOther" xml:space="preserve"><value>Прочее</value></data>
+  <data name="TroubleRegistrationAuth" xml:space="preserve">
+    <value>АТС отклонила вход</value>
+  </data>
 </root>

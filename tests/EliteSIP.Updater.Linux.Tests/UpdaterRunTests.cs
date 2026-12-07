@@ -47,6 +47,29 @@ public sealed class UpdaterRunTests : IDisposable
     }
 
     [Fact]
+    public async Task Готовность_публикуется_до_остановки_клиента_и_удаляется_до_установки()
+    {
+        _stand.Publish("0.1.1");
+        _stand.Consent("0.1.1");
+        _stand.Machine.AppRunningCheck = () =>
+        {
+            if (!File.Exists(_stand.Layout.InstallReady))
+            {
+                return true;
+            }
+
+            Assert.StartsWith("0.1.1 ", File.ReadAllText(_stand.Layout.InstallReady));
+            Assert.True(File.Exists(_stand.Layout.RelaunchMarker));
+            Assert.Empty(_stand.Machine.Installs);
+            return false;
+        };
+
+        Assert.Equal(0, await _stand.RunAsync());
+        Assert.False(File.Exists(_stand.Layout.InstallReady));
+        Assert.Single(_stand.Machine.Installs);
+    }
+
+    [Fact]
     public async Task Обработанное_согласие_второй_раз_не_ставится()
     {
         _stand.Publish("0.1.1");
