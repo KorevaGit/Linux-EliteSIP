@@ -132,6 +132,15 @@ publish src/EliteSIP.Updater.Linux/EliteSIP.Updater.Linux.csproj
 mv "$program/EliteSIP.App.Linux" "$program/EliteSIP"
 mv "$program/EliteSIP.Updater.Linux" "$program/elitesip-updater"
 
+# SoundFlow ищет APM по пути для RID. Библиотека из NuGet собрана
+# для более новой glibc. Используем сборку Jammy для всех Linux x64.
+apm=libwebrtc-apm.so
+install -m 0644 "$root/packaging/native/webrtc-apm/$apm" "$program/$apm"
+mkdir -p "$program/runtimes/linux-x64/native"
+ln -sf "../../../$apm" "$program/runtimes/linux-x64/native/$apm"
+python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1]).webrtc_apm_create' \
+    "$program/runtimes/linux-x64/native/$apm" || fail "не загружается WebRTC APM"
+
 install -m 0644 "$provisioning" "$program/provisioning.json"
 
 # --- Раскладка по системе ---------------------------------------------------
@@ -160,6 +169,7 @@ done
 # какого общего кода собран пакет: по нему же видно, что именно стоит на
 # машине, без доступа к Git.
 doc="$stage/usr/share/doc/elitesip"
+install -D -m 0644 "$root/packaging/native/webrtc-apm/NOTICES" "$doc/webrtc-apm.NOTICES"
 install -D -m 0644 "$root/packaging/debian/copyright" "$doc/copyright"
 {
     echo "elitesip ($version) stable; urgency=medium"
