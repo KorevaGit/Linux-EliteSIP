@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Styling;
@@ -100,20 +101,34 @@ public sealed class UiParityTests
         finally { window.Close(); }
     }
     [AvaloniaFact]
-    public void Update_notes_are_plain_scrollable_text_and_recording_reader_has_finite_samples()
+    public void Update_offer_is_a_bubble_above_profile_and_recording_reader_has_finite_samples()
     {
-        var notes="<script>literal</script>\n"+string.Join("\n",Enumerable.Repeat("Long release note",100));
+        var notes="<script>literal</script>\nLong release note";
         var window = new PanelWindow { AllowsClosing = true };
-        window.SetUpdateOffer(new Version(0, 1, 8), notes);
         window.Show();
+        window.Activate();
         try
         {
-            var details = window.FindControl<Expander>("UpdateDetails")!;
-            details.IsExpanded = true;
+            var popup = window.FindControl<Popup>("ProfileUpdatePopup")!;
+            window.SetUpdateOffer(new Version(0, 1, 8), notes);
             Dispatcher.UIThread.RunJobs();
-            var scroll = Assert.IsType<ScrollViewer>(details.Content);
-            Assert.Equal(notes, Assert.IsType<TextBlock>(scroll.Content).Text);
-            Assert.InRange(scroll.Bounds.Height, 1, 120);
+            Assert.True(popup.IsOpen);
+            Assert.Same(window.FindControl<Button>("ProfilePill"), popup.PlacementTarget);
+            var version = window.FindControl<TextBlock>("ProfileUpdateVersion")!;
+            Assert.Equal("0.1.8", version.Text);
+            Assert.Equal(notes, ToolTip.GetTip(version));
+            var bubble = window.FindControl<StackPanel>("ProfileUpdateBubble")!;
+            var pill = window.FindControl<Button>("ProfilePill")!;
+            Assert.True(bubble.PointToScreen(new Point(0, bubble.Bounds.Height)).Y <= pill.PointToScreen(new Point(0, 0)).Y + 1);
+            Snapshot.Save(window.CaptureRenderedFrame()!, "panel-update-bubble");
+
+            window.WindowState = WindowState.Minimized;
+            Assert.False(popup.IsOpen);
+            window.WindowState = WindowState.Normal;
+            window.Activate();
+            Assert.True(popup.IsOpen);
+            window.SetUpdateOffer(null, null);
+            Assert.False(popup.IsOpen);
         }
         finally { window.Close(); }
         var samples=new RecordingSamples([short.MinValue,0,short.MaxValue],8000);var buffer=new float[8];Assert.Equal(3,samples.Read(buffer));Assert.Equal(-1,buffer[0]);Assert.Equal(0,samples.Read(buffer));

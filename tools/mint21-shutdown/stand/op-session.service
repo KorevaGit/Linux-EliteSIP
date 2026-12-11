@@ -1,0 +1,12 @@
+[Unit]
+Description=op graphical session
+After=xvfb.service systemd-logind.service
+Requires=xvfb.service
+[Service]
+User=op
+PAMName=login
+Type=simple
+ExecStart=/usr/local/bin/op-session.sh
+StandardOutput=journal
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=test driver
+After=op-session.service
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/driver.sh
+[Install]
+WantedBy=multi-user.target

@@ -244,6 +244,7 @@ internal sealed class UpdateService : IDisposable
     private long? _callEndedAt;
     private readonly IUiTimer _handoffPoll;
     private long _handoffStartedAt;
+    private bool _installsWhenIdle;
     private bool _disposed;
 
     internal void CallEnded()
@@ -311,17 +312,27 @@ internal sealed class UpdateService : IDisposable
         }
     }
 
-    internal void InstallNow()
+    /// <param name="fromSettings">
+    /// кнопка в настройках: оператор уже решил, капля на панели не нужна.
+    /// Установка начинается сразу, а в разговоре — сразу после него.
+    /// </param>
+    internal void InstallNow(bool fromSettings = false)
     {
         if (_disposed || _isInstalling || ReadyVersion is not { } version || _readyInstaller is null)
         {
             return;
         }
 
-        if (CallDelay() > TimeSpan.Zero)
+        if (!fromSettings && CallDelay() > TimeSpan.Zero)
         {
             Offer(userInitiated: true);
             return;
+        }
+
+        _installsWhenIdle = fromSettings;
+        if (fromSettings)
+        {
+            LastResult = Resources.Strings.Get(_isBusy() ? "UpdatesInstallAfterCall" : "UpdatesInstalling");
         }
 
         _isInstalling = true;
@@ -330,9 +341,7 @@ internal sealed class UpdateService : IDisposable
         ShowOffer?.Invoke(null, null);
         if (!_handoff.Request(version, _log))
         {
-            _isInstalling = false;
-            _cycle.Start();
-            Defer(version);
+            InstallFailed(version);
             return;
         }
 
@@ -348,10 +357,19 @@ internal sealed class UpdateService : IDisposable
             return;
         }
 
-        if (CallDelay() <= TimeSpan.Zero && _handoff.IsReadyToInstall())
+        var waitsForCall = _installsWhenIdle ? _isBusy() : CallDelay() > TimeSpan.Zero;
+        if (!waitsForCall && _handoff.IsReadyToInstall())
         {
             _handoffPoll.Stop();
             PrepareForRestart?.Invoke();
+            return;
+        }
+
+        // Установка из настроек ждёт конца разговора сколько нужно: срок
+        // готовности обновляльщика отсчитывается от положенной трубки.
+        if (_installsWhenIdle && waitsForCall)
+        {
+            _handoffStartedAt = Stopwatch.GetTimestamp();
             return;
         }
 
@@ -362,8 +380,14 @@ internal sealed class UpdateService : IDisposable
 
         _log($"обновляльщик не подтвердил готовность установить {version}");
         _handoffPoll.Stop();
+        InstallFailed(version);
+    }
+
+    private void InstallFailed(Version version)
+    {
         _isInstalling = false;
         _cycle.Start();
+        LastResult = Resources.Strings.Format("UpdatesReady", version.ToString(3));
         Defer(version);
     }
 

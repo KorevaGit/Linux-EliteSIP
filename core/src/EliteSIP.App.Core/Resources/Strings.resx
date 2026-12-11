@@ -1780,4 +1780,9 @@
   <data name="TroubleRegistrationAuth" xml:space="preserve">
     <value>SIP login rejected</value>
   </data>
+  <data name="UpdateBubbleVersion" xml:space="preserve"><value>Update {0}</value></data>
+  <data name="UpdateDismissForHour" xml:space="preserve"><value>Hide for an hour</value></data>
+  <data name="UpdateBubbleInstall" xml:space="preserve"><value>Install</value></data>
+  <data name="UpdatesInstalling" xml:space="preserve"><value>Preparing installation…</value></data>
+  <data name="UpdatesInstallAfterCall" xml:space="preserve"><value>Installation will start after the call</value></data>
 </root>

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using EliteSIP.App.Resources;
 using EliteSIP.App.Theme;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -72,7 +73,8 @@ public partial class PanelWindow : Window
         Model.PropertyChanged += OnModelChanged;
         // Ушли в другую программу или потащили панель — вопрос прячется: он
         // поверх всего, закрывал бы CRM и за окном сам не едет.
-        Deactivated += (_, _) => CloseConfirm();
+        Deactivated += (_, _) => { CloseConfirm(); RefreshUpdateOffer(); };
+        Activated += (_, _) => RefreshUpdateOffer();
         PositionChanged += (_, _) => CloseConfirm();
         Model.Macros.CollectionChanged += (_, _) => Dispatcher.UIThread.Post(Relayout, DispatcherPriority.Loaded);
 
@@ -92,24 +94,43 @@ public partial class PanelWindow : Window
     internal Action? InstallUpdate { get; set; }
     internal Action? DismissUpdate { get; set; }
 
+    /// <summary>Версия в капле над профилем; <see langword="null"/> — предлагать нечего.</summary>
+    internal Version? UpdateOfferVersion { get; private set; }
+
     internal void SetUpdateOffer(Version? version, string? notes)
     {
-        UpdateBannerTitle.Text = version is null ? null : Strings.Format("UpdatesReady", version.ToString(3));
-        UpdateNotes.Text = notes;
-        UpdateDetails.IsVisible = !string.IsNullOrWhiteSpace(notes);
-        if (version is null)
+        UpdateOfferVersion = version;
+        if (version is not null)
         {
-            UpdateDetails.IsExpanded = false;
+            ProfileUpdateVersion.Text = version.ToString(3);
+            AutomationProperties.SetName(ProfileUpdateVersion, Strings.Format("UpdateBubbleVersion", ProfileUpdateVersion.Text));
+            ToolTip.SetTip(ProfileUpdateVersion, string.IsNullOrWhiteSpace(notes) ? null : notes);
         }
-        UpdateBanner.IsVisible = version is not null;
-        if (IsVisible)
+        RefreshUpdateOffer();
+    }
+
+    private void RefreshUpdateOffer()
+    {
+        // Свойства окна меняются и до InitializeComponent.
+        if (ProfileUpdatePopup is not null)
         {
-            Dispatcher.UIThread.Post(Relayout, DispatcherPriority.Loaded);
+            ProfileUpdatePopup.IsOpen = UpdateOfferVersion is not null && IsVisible && IsActive && WindowState != WindowState.Minimized;
         }
     }
 
-    private void OnUpdateDetailsChanged(object? sender, RoutedEventArgs args)
-        => Dispatcher.UIThread.Post(Relayout, DispatcherPriority.Loaded);
+    /// <summary>Кончик капли — над серединой капсулы, даже если капля упёрлась в край экрана.</summary>
+    private void OnProfileUpdateOpened(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
+    {
+        if (TopLevel.GetTopLevel(ProfileUpdateBubble) is not { } bubbleTop || TopLevel.GetTopLevel(ProfilePill) is not { } pillTop)
+        {
+            return;
+        }
+
+        var pillCenter = ProfilePill.PointToScreen(new Point(ProfilePill.Bounds.Width / 2, 0)).X / pillTop.RenderScaling;
+        var origin = ProfileUpdateBubble.PointToScreen(new Point(0, 0)).X / bubbleTop.RenderScaling;
+        var left = Math.Clamp(pillCenter - origin - 8 - ProfileUpdateArrow.Width / 2, 4, Math.Max(4, ProfileUpdateBubble.Bounds.Width - 36));
+        ProfileUpdateArrow.Margin = new Thickness(left, -1, 0, 0);
+    }, DispatcherPriority.Loaded);
 
     private void OnInstallUpdate(object? sender, RoutedEventArgs args) => InstallUpdate?.Invoke();
 
@@ -253,6 +274,15 @@ public partial class PanelWindow : Window
         }
 
         SaveCurrentPlacement();
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == WindowStateProperty || change.Property == IsVisibleProperty)
+        {
+            RefreshUpdateOffer();
+        }
     }
 
     protected override void OnClosed(EventArgs e)

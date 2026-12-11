@@ -518,7 +518,7 @@ public sealed partial class App : Application, IDisposable
             },
         };
 
-        _panelWindow!.InstallUpdate = _updates.InstallNow;
+        _panelWindow!.InstallUpdate = () => _updates.InstallNow();
         _panelWindow.DismissUpdate = _updates.DismissOffer;
         _updates.Start();
         Mark("обновления");

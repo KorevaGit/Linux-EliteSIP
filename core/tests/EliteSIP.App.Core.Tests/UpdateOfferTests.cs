@@ -111,6 +111,57 @@ public sealed class UpdateOfferTests
         Assert.Equal(1, quits);
     }
 
+    [Fact]
+    public void Install_from_settings_starts_at_once_without_offer_on_the_panel()
+    {
+        var handoff = new Handoff();
+        var ui = new Ui();
+        var busy = false;
+        var quits = 0;
+        using var service = CreateService(new AppSettings(), () => busy, handoff, ui);
+        var offers = 0;
+        service.ShowOffer = (version, _) => { if (version is not null) { offers++; } };
+        service.PrepareForRestart = () => quits++;
+
+        service.CallEnded();
+        service.InstallNow(fromSettings: true);
+        Assert.Equal(1, handoff.Requests);
+        Assert.Equal(0, offers);
+
+        handoff.Ready = true;
+        ui.Timers[2].Fire();
+        Assert.Equal(1, quits);
+    }
+
+    [Fact]
+    public void Install_from_settings_during_call_waits_for_hang_up_instead_of_offering()
+    {
+        var handoff = new Handoff();
+        var ui = new Ui();
+        var busy = true;
+        var quits = 0;
+        using var service = CreateService(new AppSettings(), () => busy, handoff, ui);
+        var offers = 0;
+        service.ShowOffer = (version, _) => { if (version is not null) { offers++; } };
+        service.PrepareForRestart = () => quits++;
+
+        service.InstallNow(fromSettings: true);
+        Assert.Equal(1, handoff.Requests);
+        Assert.Equal(0, offers);
+
+        handoff.Ready = true;
+        typeof(UpdateService).GetField("_handoffStartedAt", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(service, System.Diagnostics.Stopwatch.GetTimestamp() - System.Diagnostics.Stopwatch.Frequency * 120);
+        ui.Timers[2].Fire();
+        Assert.Equal(0, quits);
+        Assert.True(ui.Timers[2].IsEnabled);
+
+        busy = false;
+        ui.Timers[2].Fire();
+        Assert.Equal(1, quits);
+        Assert.Equal(0, offers);
+    }
+
     private static UpdateService CreateService(AppSettings settings, Func<bool> busy, Handoff handoff, Ui? ui = null)
     {
         var service = new UpdateService(busy, _ => { }, () => { }, ui ?? new Ui(), handoff, settings.Maintenance, _ => { });

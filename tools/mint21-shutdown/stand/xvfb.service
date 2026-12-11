@@ -1,0 +1,6 @@
+[Unit]
+Description=Xvfb
+[Service]
+ExecStart=/usr/bin/Xvfb :5 -screen 0 1280x800x24 -ac
+[Install]
+WantedBy=multi-user.target

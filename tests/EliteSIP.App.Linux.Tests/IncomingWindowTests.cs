@@ -46,8 +46,7 @@ public sealed class IncomingWindowTests
     {
         var panel = new EliteSIP.App.Panel.PanelWindow();
         panel.SetUpdateOffer(new Version(1, 0, 7), "Update");
-        var banner = panel.FindControl<Border>("UpdateBanner")!;
-        Assert.True(banner.IsVisible);
+        Assert.NotNull(panel.UpdateOfferVersion);
         bool rang = false;
         using var incoming = new IncomingCallPresenter(_ => { }, () => null)
         {
@@ -58,7 +57,7 @@ public sealed class IncomingWindowTests
             "702", "Test", requestsAutoAnswer: false, ownNumber: "701", masksMobileNumbers: false);
         incoming.Show(subject, new CallGuardPolicy(), () => { }, () => { });
 
-        Assert.False(banner.IsVisible);
+        Assert.Null(panel.UpdateOfferVersion);
         Assert.True(rang);
     }
 

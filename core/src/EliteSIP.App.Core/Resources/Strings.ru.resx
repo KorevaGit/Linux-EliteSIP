@@ -1758,4 +1758,9 @@
   <data name="TroubleRegistrationAuth" xml:space="preserve">
     <value>АТС отклонила вход</value>
   </data>
+  <data name="UpdateBubbleVersion" xml:space="preserve"><value>Обновление {0}</value></data>
+  <data name="UpdateDismissForHour" xml:space="preserve"><value>Скрыть на час</value></data>
+  <data name="UpdateBubbleInstall" xml:space="preserve"><value>Установить</value></data>
+  <data name="UpdatesInstalling" xml:space="preserve"><value>Готовим установку…</value></data>
+  <data name="UpdatesInstallAfterCall" xml:space="preserve"><value>Установка начнётся после звонка</value></data>
 </root>

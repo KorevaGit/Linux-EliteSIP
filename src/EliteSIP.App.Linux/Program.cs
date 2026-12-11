@@ -66,11 +66,19 @@ internal static class Program
     /// <summary>Построитель приложения; его же берёт дизайнер разметки.</summary>
     public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
         .UsePlatformDetect()
-        .With(new X11PlatformOptions
-        {
-            EnableDrawnDecorations = DrawsOwnFrame,
-            ForceDrawnDecorations = DrawsOwnFrame,
-        });
+        .With(X11Options());
+
+    internal static X11PlatformOptions X11Options() => new()
+    {
+        EnableDrawnDecorations = DrawsOwnFrame,
+        ForceDrawnDecorations = DrawsOwnFrame,
+        // XSMP Avalonia на SaveYourself закрывает окна, панель отменяет
+        // закрытие (уходит в трей), и менеджер сеанса получает
+        // InteractDone(cancel_shutdown=True): cinnamon-session 6.0 (Mint
+        // 21.3) молча отменял выключение, пока софтфон не закрыть
+        // руками. Конец сеанса ловит SessionLifetime по D-Bus.
+        EnableSessionManagement = false,
+    };
 
     /// <summary>
     /// Рамку и полосу заголовка рисует само приложение, а не диспетчер окон.
